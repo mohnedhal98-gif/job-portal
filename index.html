@@ -617,7 +617,9 @@ function buildJ1(){
   const cm=com.match(/^(Coload\s*FAK\s*Cargo)\s*-\s*(.+)$/i); if(cm) com='Coload FAK cargo – '+cm[2].toLowerCase();
   const allTxt=S.text.join('\n');
   const decl=[...new Set((allTxt.match(/\b[5S][LI1l][I1lL]\d{11}\b/g)||[]).map(d=>'5LI'+d.slice(3)))];
-  const port=/abu\s*samra/i.test(allTxt)?'Abu Samra':/hamad/i.test(allTxt)?'Hamad Port':/salwa/i.test(allTxt)?'Salwa':'';
+  const mot=(o.mot||x.mot||'').toLowerCase();
+  // the entry port follows the mode: road from Saudi Arabia enters at Abu Samra, sea at Hamad Port, air at Hamad International Airport
+  const port=/road|land|truck/.test(mot)?'Abu Samra':/sea|ocean/.test(mot)?'Hamad Port':/air/.test(mot)?'Hamad International Airport':(/abu\s*samra/i.test(allTxt)?'Abu Samra':/hamad\s*port/i.test(allTxt)?'Hamad Port':'');
   const trucks=Math.max(1,...x.lines.filter(l=>/FR[IE]{2}GHT/i.test(l.desc)).map(l=>l.qty),1);
   const invLines=x.lines.map(l=>{
     const prod=productFor(l.desc,isKsa); let desc='';
