@@ -114,14 +114,10 @@ td.inv{font-weight:700;white-space:nowrap}
 
 <main>
 <div class="view" id="vMerge">
-  <div><h1>Merge files</h1><p class="lead">Drop the files for one job. Oshaiger's invoice and any page that shows Oshaiger are taken out, the POD goes last, and the merged PDF downloads to this computer.</p></div>
+  <div><h1>Merge files</h1><p class="lead">Add your invoice Excel, the Oshaiger package and the POD. The J1 entry sheet is then ready, and you can download the supporting documents. Oshaiger's invoice and any page that shows Oshaiger are taken out, and the POD goes last.</p></div>
 
-  <div class="card"><header><span class="n">1</span><h2>Invoice</h2></header><div class="body">
+  <div class="card"><header><span class="n">1</span><h2>Your invoice Excel</h2><span class="help">your selling price and the Baladna PO</span></header><div class="body">
     <div class="fld"><label for="fInv">Invoice number</label><input type="text" id="fInv" inputmode="numeric" placeholder="e.g. 95"></div>
-    <div id="lInv"></div>
-    <div class="drop" id="dInv" tabindex="0" role="button"><strong>Drop the Odoo invoice PDF</strong> or click to choose</div>
-    <input type="file" id="iInv" accept="application/pdf" hidden>
-    <div class="fld" style="max-width:none"><label>Your invoice Excel <span class="help">for the J1 entry sheet</span></label></div>
     <div id="lXls"></div>
     <div class="drop" id="dXls" tabindex="0" role="button"><strong>Drop the invoice Excel</strong> or click to choose</div>
     <input type="file" id="iXls" accept=".xlsx,.xls" hidden>
@@ -142,11 +138,15 @@ td.inv{font-weight:700;white-space:nowrap}
     <input type="file" id="iPod" accept="application/pdf,image/jpeg,image/png" multiple hidden>
   </div></div>
 
-  <div class="card"><header><span class="n">4</span><h2>Merge and download</h2></header><div class="body">
+  <div class="card"><header><span class="n">4</span><h2>Download</h2><span class="help">supporting documents for the BFI portal</span></header><div class="body">
+    <div class="fld" style="max-width:none"><label>Odoo invoice PDF <span class="help">optional · only if you need one file with our invoice first</span></label></div>
+    <div id="lInv"></div>
+    <div class="drop" id="dInv" tabindex="0" role="button"><strong>Drop the Odoo invoice PDF</strong> or click to choose</div>
+    <input type="file" id="iInv" accept="application/pdf" hidden>
     <div class="order" id="order">Add the files above.</div>
     <div class="actions">
-      <button class="btn" id="bFull" type="button" disabled>Invoice + documents</button>
-      <button class="btn d" id="bSup" type="button" disabled>Supporting documents only</button>
+      <button class="btn" id="bSup" type="button" disabled>Download supporting documents</button>
+      <button class="btn d" id="bFull" type="button" disabled>Invoice + documents</button>
       <button class="btn g" id="bClear" type="button">Start over</button>
     </div>
     <div class="status" id="status" role="status"></div>
@@ -403,11 +403,12 @@ function draw(){
   const lx=$('lXls'); lx.innerHTML=''; if(S.xls) lx.append(itemRow(S.xls.name,'',()=>{S.xls=null;S.xdata=null;draw();renderJ1();})); $('dXls').hidden=!!S.xls;
   const ld=$('lPod'); ld.innerHTML=''; S.pod.forEach((f,i)=>ld.append(itemRow(f.name,'',()=>{S.pod.splice(i,1);draw();})));
   const k=kept(), nm=names(), lines=[];
-  if(S.inv) lines.push('1. Invoice: '+S.inv.name);
-  if(S.pack){ lines.push((lines.length+1)+'. Package: '+k.length+' of '+S.packPages+' pages kept');
+  let no=0;
+  if(S.inv) lines.push((++no)+'. Invoice: '+S.inv.name);
+  if(S.pack){ lines.push((++no)+'. Package: '+k.length+' of '+S.packPages+' pages kept');
     [...S.removed].sort((a,b)=>a-b).forEach(x=>lines.push('     Page '+(x+1)+' taken out: '+pageNote(x)));
     k.filter(coverOf).forEach(x=>lines.push('     Page '+(x+1)+' kept, '+pageNote(x).charAt(0).toLowerCase()+pageNote(x).slice(1))); }
-  S.pod.forEach(f=>lines.push((lines.length+1)+'. POD: '+f.name));
+  S.pod.forEach(f=>lines.push((++no)+'. POD: '+f.name));
   if(lines.length && !nm) lines.push('','Type the invoice number to name the file.');
   $('order').textContent = lines.length ? lines.join('\n') : 'Add the files above.';
   const docs=(S.pack&&k.length)||S.pod.length;
@@ -597,9 +598,9 @@ const cityCountry=s=>{ const p=String(s||'').replace(/\s+[A-Z]{2,4}\s*#.*$/,'').
   let c=p.length>=2?p[p.length-1]:''; const hit=COUNTRIES.find(([re])=>re.test(c)); c=hit?hit[1]:title(c);
   const city=title(p.length>=2?p[p.length-2]:p[0]); return c?city+', '+c:city; };
 
-function productFor(desc,isKsa){
+function productFor(desc,isKsa,isAir,isSea){
   const d=desc.toUpperCase();
-  if(/FR[IE]{2}GHT/.test(d)) return isKsa?'Door to door freight charges':'Freight charges';
+  if(/FR[IE]{2}GHT/.test(d)) return isAir?'Air freight charges':isSea?'Sea freight charges':(isKsa?'Door to door freight charges':'Freight charges');
   if(/DATA\s*LOGGER/.test(d)) return 'Data logger fee';
   if(/BAYAN|CUSTOM/.test(d)) return 'Bayan charges';
   return title(desc);
@@ -620,13 +621,16 @@ function buildJ1(){
   const mot=(o.mot||x.mot||'').toLowerCase();
   // the entry port follows the mode: road from Saudi Arabia enters at Abu Samra, sea at Hamad Port, air at Hamad International Airport
   const port=/road|land|truck/.test(mot)?'Abu Samra':/sea|ocean/.test(mot)?'Hamad Port':/air/.test(mot)?'Hamad International Airport':(/abu\s*samra/i.test(allTxt)?'Abu Samra':/hamad\s*port/i.test(allTxt)?'Hamad Port':'');
+  const isAir=/air/.test(mot), isSea=/sea|ocean/.test(mot);
   const trucks=Math.max(1,...x.lines.filter(l=>/FR[IE]{2}GHT/i.test(l.desc)).map(l=>l.qty),1);
   const invLines=x.lines.map(l=>{
-    const prod=productFor(l.desc,isKsa); let desc='';
-    if(/freight/i.test(prod)) desc=city+' to Doha, full truck load'+(!isKsa&&l.price?' · USD '+money(l.price/3.65).replace(/\.00$/,'')+' × 3.65':'');
+    const prod=productFor(l.desc,isKsa,isAir,isSea); let desc='';
+    if(isAir&&/freight/i.test(prod)) desc=city+' to Doha, air freight';
+    else if(isSea&&/freight/i.test(prod)) desc=city+' to Doha, sea freight'+(o.type?' ('+o.type+')':'');
+    else if(/freight/i.test(prod)) desc=city+' to Doha, full truck load'+(!isKsa&&l.price?' · USD '+money(l.price/3.65).replace(/\.00$/,'')+' × 3.65':'');
     else if(prod==='Data logger fee') desc='Temperature monitoring, per truck';
     else if(prod==='Bayan charges') desc='Customs declaration and handling'+(l.qty>1?', per truck':'');
-    return {prod,qty:l.qty,unit:'Truck',price:l.price,total:l.total,desc};
+    return {prod,qty:l.qty,unit:isAir?'Shipment':isSea?'Container':'Truck',price:l.price,total:l.total,desc};
   });
   const hasLogger=invLines.some(l=>l.prod==='Data logger fee');
   const gem='Gemini INV '+(no||'000??');
@@ -647,7 +651,7 @@ function buildJ1(){
   for(const {p,t} of kt){ const m=t.match(/\bCMR\b[^\n]{0,25}?(?:No\.?|N[o°º]|#|Number)?\s*[:.\-]?\s*([A-Z]{0,4}\d[\dA-Z\-\/]{4,})/i); if(m){ bl=m[1]; blFrom='CMR, page '+p; break; } }
   if(!bl) for(const {p,t} of kt){ const m=t.match(/\b(?:INVOICE|FATURA)\s*(?:No|Number|N[o°º])\.?\s*[:.]?\s*([A-Z]{0,4}\d[\dA-Z\-\/]{4,})/i); if(m){ bl=m[1]; blFrom='supplier invoice, page '+p; break; } }
   if(!bl) for(const {p,t} of kt){ const m=t.match(/\b[A-Z]{3}20\d{2}\d{9}\b/); if(m){ bl=m[0]; blFrom='supplier e-invoice, page '+p; break; } }
-  return {no,x,o,origin,dest,isKsa,city,po,scm,com,decl,port,trucks,invLines,billLines,sale,cost,keptPages,bl,blFrom};
+  return {no,x,o,origin,dest,isKsa,isAir,isSea,city,po,scm,com,decl,port,trucks,invLines,billLines,sale,cost,keptPages,bl,blFrom};
 }
 
 function cell(v){ const td=document.createElement('td'); td.className='cv'; td.textContent=v==null?'':String(v); td.title='Click to copy · double-click to edit';
@@ -684,7 +688,7 @@ function renderJ1(){
     ['Origin',J.origin],['Destination',J.dest],['Shipper',J.x.shipper?title(J.x.shipper):title(o.shipper)],['Consignee','Baladna Food Industries'],
     ['Commodity',J.com],['Pieces',o.pieces],['Gross / Chargeable Weight',(o.weight||'').replace(/,/g,'')],['Volume',o.volume?o.volume+' package(s)':''],
     ['Your Reference',J.scm],['Customs Declaration #',J.decl.join(' / ')||'check the declaration page'],['Entry Port',J.port||'check the declaration page'],['POD Date',S.pod.length?'from the POD':'leave empty (no POD yet)']]);
-  add('3. Invoice: Lines ('+J.trucks+' truck'+(J.trucks>1?'s':'')+')',['#','Product','Qty','Unit','Price','Description'],
+  add(J.isAir?'3. Invoice: Lines':J.isSea?'3. Invoice: Lines ('+J.trucks+' container'+(J.trucks>1?'s':'')+')':'3. Invoice: Lines ('+J.trucks+' truck'+(J.trucks>1?'s':'')+')',['#','Product','Qty','Unit','Price','Description'],
     J.invLines.map((l,i)=>[i+1,l.prod,l.qty,l.unit,money(l.price),l.desc]),['','Total','','',money(J.sale),'']);
   box.append(Object.assign(document.createElement('p'),{className:'help',textContent:'Terms box: PO No. '+J.po.join(' / ')}));
   T.push('Terms box: PO No. '+J.po.join(' / '));
