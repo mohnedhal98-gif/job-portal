@@ -329,6 +329,91 @@ async function readHeader(w,pdf){
   const txt=await cleanOCR(w,c,c.width*0.40,c.height*0.15,c.width*0.97,c.height*0.27);
   return 'HEADER_BLOCK:\n'+txt+'\nEND_HEADER';
 }
+/* read single values sharply: find the label on page 1, cut out the value next to it, enlarge and read it alone */
+async function sharpLine(w,c,x0,y0,x1,y1,white){
+  x0=Math.max(0,Math.round(x0)); y0=Math.max(0,Math.round(y0)); x1=Math.min(c.width,Math.round(x1)); y1=Math.min(c.height,Math.round(y1));
+  const W=x1-x0, H=y1-y0; if(W<10||H<6) return '';
+  const d=c.getContext('2d').getImageData(x0,y0,W,H).data;
+  const g=new Uint8ClampedArray(W*H); for(let p=0;p<W*H;p++){ g[p]=0.299*d[p*4]+0.587*d[p*4+1]+0.114*d[p*4+2]; }
+  for(let x=0;x<W;x++){ let dk=0; for(let y=0;y<H;y++) if(g[y*W+x]<120) dk++; if(dk/H>0.7) for(let y=0;y<H;y++) g[y*W+x]=255; }
+  for(let y=0;y<H;y++){ let dk=0; for(let x=0;x<W;x++) if(g[y*W+x]<120) dk++; if(dk/W>0.5) for(let x=0;x<W;x++) g[y*W+x]=255; }
+  // keep only the value: the text line with the most ink, without the colon before it or a box line after it
+  const dark=(x,y)=>g[y*W+x]<150;
+  const rowInk=[]; for(let y=0;y<H;y++){ let n=0; for(let x=0;x<W;x++) if(dark(x,y)) n++; rowInk.push(n); }
+  let bands=[], st=-1; for(let y=0;y<=H;y++){ const on=y<H&&rowInk[y]>0; if(on&&st<0) st=y; if(!on&&st>=0){ bands.push([st,y-1]); st=-1; } }
+  if(!bands.length) return '';
+  const ink=b=>{ let n=0; for(let y=b[0];y<=b[1];y++) n+=rowInk[y]; return n; };
+  const band=bands.reduce((m,b)=>ink(b)>ink(m)?b:m);
+  const by0=band[0], by1=band[1], bh=Math.max(1,by1-by0+1);
+  const colOn=[]; for(let x=0;x<W;x++){ let n=0; for(let y=by0;y<=by1;y++) if(dark(x,y)) n++; colOn.push(n); }
+  let cl=[]; st=-1; let last=-1;
+  for(let x=0;x<W;x++){ if(colOn[x]>0){ if(st<0) st=x; else if(x-last>bh*0.6){ cl.push([st,last]); st=x; } last=x; } }
+  if(st>=0) cl.push([st,last]);
+  if(cl.length>1 && (cl[0][1]-cl[0][0])<bh*0.35 && (cl[1][0]-cl[0][1])>bh*0.5) cl.shift();
+  if(cl.length>1){ const L=cl[cl.length-1], P=cl[cl.length-2]; if((L[1]-L[0])<bh*0.35 && (L[0]-P[1])>bh*1.5) cl.pop(); }
+  if(!cl.length) return '';
+  const cx0=Math.max(0,cl[0][0]-3), cx1=Math.min(W-1,cl[cl.length-1][1]+3), cy0=Math.max(0,by0-3), cy1=Math.min(H-1,by1+3);
+  const TW=cx1-cx0+1, TH=cy1-cy0+1;
+  const k=Math.max(2,Math.min(6,Math.round(48/TH))), u=document.createElement('canvas'); u.width=TW*k+60; u.height=TH*k+60; const uc=u.getContext('2d'); uc.fillStyle='#fff'; uc.fillRect(0,0,u.width,u.height);
+  const t=document.createElement('canvas'); t.width=TW; t.height=TH; const tc=t.getContext('2d'); const im=tc.createImageData(TW,TH);
+  for(let y=0;y<TH;y++) for(let x=0;x<TW;x++){ const v=g[(y+cy0)*W+(x+cx0)], p=y*TW+x; im.data[p*4]=im.data[p*4+1]=im.data[p*4+2]=v; im.data[p*4+3]=255; } tc.putImageData(im,0,0);
+  uc.imageSmoothingQuality='high'; uc.drawImage(t,30,30,TW*k,TH*k);
+  const ui=uc.getImageData(0,0,u.width,u.height); for(let p=0;p<ui.data.length;p+=4){ const v=ui.data[p]<185?0:255; ui.data[p]=ui.data[p+1]=ui.data[p+2]=v; } uc.putImageData(ui,0,0);
+  let out='';
+  try{
+    await w.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:''}); const r1=await w.recognize(u); out=(r1.data.text||'').replace(/\s+/g,' ').trim();
+    if(white){ await w.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:white}); const r2=await w.recognize(u); out+=' | '+(r2.data.text||'').replace(/\s+/g,' ').trim(); }
+  }
+  finally{ await w.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:''}); }
+  return out;
+}
+async function readDetails(w,pdf,data,baseW,baseH){
+  const words=data.words||[]; if(!words.length) return '';
+  const c=await pageCanvas(pdf,1,2480,true); const k=c.width/baseW;
+  const find=(re,next)=>{ for(let j=0;j<words.length;j++){ const t=(words[j].text||'').trim(); if(re.test(t) && (!next || (words[j+1]&&next.test((words[j+1].text||'').trim())))) return next?{a:words[j],b:words[j+1]}:{a:words[j],b:words[j]}; } return null; };
+  const DIG='0123456789,.';
+  const F=[
+    ['PIECES',find(/^P[il1|]e?c[ce]s:?$/i),DIG],
+    ['GROSS',find(/^Gross$/i,/^We[il1]ght/i),DIG+'KGS '],
+    ['CHARGEABLE',find(/^Chargeable$/i,/^We[il1]ght/i),DIG+'KGS '],
+    ['VOLUME',find(/^Volume:?$/i),DIG+'PACKGE() :x'],
+    ['INVDATE',find(/^[Il1|]nvo[il1|]ce$/i,/^Date:?/i),'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789, ']
+  ];
+  const out=[];
+  for(const [key,hit,white] of F){
+    if(!hit) continue;
+    const a=hit.a.bbox, b=hit.b.bbox, lh=Math.max(a.y1-a.y0,b.y1-b.y0);
+    const x0=(b.x1+lh*0.4)*k, x1=Math.min(c.width*0.97,(b.x1+baseW*0.42)*k), y0=(Math.min(a.y0,b.y0)-lh*0.6)*k, y1=(Math.max(a.y1,b.y1)+lh*0.6)*k;
+    try{ const v=await sharpLine(w,c,x0,y0,x1,y1,white); if(v) out.push('DETAIL_'+key+':'+v); }catch(e){}
+  }
+  // invoice date: if its label was not found, read the row under the invoice number (rows are evenly spaced down to Reference #)
+  if(!out.some(x=>x.startsWith('DETAIL_INVDATE'))){
+    const topH=words.reduce((m,x)=>Math.max(m,x.bbox.y1),0)*0.35;
+    const inv=words.find(x=>x.bbox.y0<topH&&/IN[Vv]\W?20\d{2}/.test(x.text||'')), ref=words.find(x=>x.bbox.y0<topH&&/SCMLOG\d+/i.test(x.text||''));
+    if(inv&&ref&&ref.bbox.y0>inv.bbox.y0){
+      const pitch=(ref.bbox.y0-inv.bbox.y0)/4, lh=inv.bbox.y1-inv.bbox.y0;
+      const y0=(inv.bbox.y0+pitch-lh*0.5)*k, y1=(inv.bbox.y1+pitch+lh*0.5)*k, x0=(inv.bbox.x0-lh*0.6)*k, x1=Math.min(c.width*0.97,(inv.bbox.x0+baseW*0.3)*k);
+      try{ const v=await sharpLine(w,c,x0,y0,x1,y1,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789, '); if(v) out.push('DETAIL_INVDATE:'+v); }catch(e){}
+    }
+  }
+  if(!out.some(x=>x.startsWith('DETAIL_INVDATE'))){
+    try{
+      const rx0=Math.round(c.width*0.40), ry0=Math.round(c.height*0.12), rw=Math.round(c.width*0.57), rh=Math.round(c.height*0.16);
+      const rc=document.createElement('canvas'); rc.width=rw; rc.height=rh; rc.getContext('2d').drawImage(c,rx0,ry0,rw,rh,0,0,rw,rh); { const rcx=rc.getContext('2d'), id=rcx.getImageData(0,0,rw,rh), q=id.data; for(let p=0;p<q.length;p+=4){ const gv=0.299*q[p]+0.587*q[p+1]+0.114*q[p+2], v=gv<190?0:255; q[p]=q[p+1]=q[p+2]=v; }
+        const D=(x,y)=>q[(y*rw+x)*4]===0, Wt=(x,y)=>{ const i=(y*rw+x)*4; q[i]=q[i+1]=q[i+2]=255; };
+        for(let y=0;y<rh;y++){ let n=0; for(let x=0;x<rw;x++) if(D(x,y)) n++; if(n>rw*0.3) for(let x=0;x<rw;x++) Wt(x,y); }
+        for(let x=0;x<rw;x++){ let run=0, mx=0; for(let y=0;y<rh;y++){ if(D(x,y)){ run++; mx=Math.max(mx,run); } else run=0; } if(mx>rh*0.12) for(let y=0;y<rh;y++) Wt(x,y); }
+        rcx.putImageData(id,0,0); }
+      await w.setParameters({tessedit_pageseg_mode:'6'}); const rr=await w.recognize(rc);
+      const ws=rr.data.words||[]; let lab=null;
+      for(let j=0;j<ws.length;j++){ if(/Date/i.test(ws[j].text||'') && !/Due/i.test((ws[j-1]&&ws[j-1].text)||'')){ lab=ws[j]; break; } }
+      if(lab){ const lh=lab.bbox.y1-lab.bbox.y0;
+        const v=await sharpLine(w,c,rx0+lab.bbox.x1+lh*0.3,ry0+lab.bbox.y0-lh*0.6,Math.min(c.width*0.97,rx0+lab.bbox.x1+rw*0.55),ry0+lab.bbox.y1+lh*0.6,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789, ');
+        if(v) out.push('DETAIL_INVDATE:'+v); }
+    }catch(e){}
+  }
+  return out.length?'DETAILS_BLOCK:\n'+out.join('\n')+'\nEND_DETAILS':'';
+}
 async function readCharges(w,pdf,data,baseW,baseH){
   // read the charges table again, sharper, with the table lines removed
   const words=data.words||[];
@@ -366,7 +451,7 @@ async function autoCheck(pdf,my){
         const c=await pageCanvas(pdf,i,1700,true);
         if(my!==scanId) return;
         const r=await w.recognize(c); txt=r.data.text||''; words=r.data.words||[]; WW=c.width; HH=c.height;
-        if(i===1){ try{ txt+='\n'+await readInvNo(w,pdf,r.data,c.width); }catch(e){} try{ txt+='\n'+await readCharges(w,pdf,r.data,c.width,c.height); }catch(e){} try{ txt+='\n'+await readHeader(w,pdf); }catch(e){} }
+        if(i===1){ try{ txt+='\n'+await readInvNo(w,pdf,r.data,c.width); }catch(e){} try{ txt+='\n'+await readCharges(w,pdf,r.data,c.width,c.height); }catch(e){} try{ txt+='\n'+await readHeader(w,pdf); }catch(e){} try{ txt+='\n'+await readDetails(w,pdf,r.data,c.width,c.height); }catch(e){} }
       }
       if(my!==scanId) return;
       S.text[i-1]=txt;
@@ -549,7 +634,21 @@ function parseOsh(t){
   o.commodity=g(/Commodity[^A-Za-z]+(?:[1|il]\s+)?([A-Za-z].+?)\s*$/im);
   o.pieces=g(/P[il1]e?ces\D{0,4}(\d[\d,]*)/i);
   o.weight=g(/Gross\s*Weight[^\n\d]*(?:\d\s+)?(\d{2,}[\d,.]*)/i);
-  o.volume=g(/Volume[^\n\d]*(?:\d\s+)?(\d+)\s*PACKAGE/i)||o.pieces; if(!o.pieces) o.pieces=o.volume; o.pvDiff = o.pieces&&o.volume&&o.pieces!==o.volume;
+  o.volume=g(/Volume[^\n\d]*(?:\d\s+)?(\d+)\s*PACKAGE/i)||o.pieces;
+  // sharp single-value reads (DETAILS_BLOCK) win over the full-page read
+  const det=k=>((t.match(new RegExp('DETAIL_'+k+':([^\\n]*)'))||[,''])[1]||'').trim();
+  const firstNum=v=>{ const m=String(v).replace(/(\d),(\d{3})/g,'$1$2').match(/\d+(?:\.\d+)?/); return m?m[0]:''; };
+  // each value is read up to three times (sharp free read, sharp digits-only read, full page); two that agree win, else the sharp free read
+  const vote=(k,page,lead)=>{ const parts=det(k).split('|').map(x=>x.trim()); const pick=x=>firstNum(lead?((x.match(/^[^A-Za-z]*\d[\d,]*/)||[''])[0]):x);
+    const c=[pick(parts[0]||''),pick(parts[1]||''),String(page||'').replace(/,/g,'')].filter(Boolean);
+    if(!c.length) return page||''; for(const v of c) if(c.filter(x=>x===v).length>=2) return v; return c[0]; };
+  o.pieces=vote('PIECES',o.pieces); o.weight=vote('GROSS',o.weight); o.chargeable=vote('CHARGEABLE',o.weight); o.volume=vote('VOLUME',o.volume,true);
+  if(!o.pieces) o.pieces=o.volume;
+  // a lost first digit (15 read as 5): if volume packages end with the pieces number, trust the longer one
+  if(o.pieces&&o.volume&&o.pieces!==o.volume&&o.volume.length>o.pieces.length&&o.volume.endsWith(o.pieces)) o.pieces=o.volume;
+  o.pvDiff = o.pieces&&o.volume&&o.pieces!==o.volume;
+  const dd=det('INVDATE').split('|').map(x=>x.match(/([A-Za-z]{3})[a-z]*\.?\s*(\d{1,2})[.,]?\s*(20\d{2})/)).find(m=>m&&MONTHS[m[1].toLowerCase()]);
+  if(dd&&MONTHS[dd[1].toLowerCase()]) o.date=dd[2].padStart(2,'0')+'/'+MONTHS[dd[1].toLowerCase()]+'/'+dd[3];
   if(m=t.match(/Total:?\s*QAR\s*([\d,]+\.\d{2})/gi)) o.total=num(m[m.length-1].replace(/[^\d.,]/g,''));
   // charges block
   if(!o.total){ const aw=t.match(/Amount\s*In\s*Words[^\n]*?QAR\s*([\d,]+\.\d{2})/i)||t.match(/\n\s*QAR\s*([\d,]+\.\d{2})\s*\n/); if(aw) o.total=num(aw[1]); }
@@ -695,7 +794,7 @@ function renderJ1(){
   add('4. Bill (Oshaiger): Header',['Field','Enter'],[
     ['Vendor','Standard Oshaiger Logistic'],['Bill Reference',o.billRef],['Bill Date',o.date||((J.x.date||'')+' (check Oshaiger date)')],['Accounting Date',J.x.date||o.date||''],['Reference',J.scm]]);
   add('5. Bill: Lines',['#','Product','Label (line 1)','Label (line 2, Shift+Enter)','Qty','Price'],
-    J.billLines.map((l,i)=>[i+1,l.prod,l.label,l.label2,l.qty,money(l.qty>1?l.amount/l.qty:l.amount)]),['','','Total','','',money(J.cost)]);
+    J.billLines.map((l,i)=>[i+1,l.prod,l.label,i===0?l.label2:'',l.qty,money(l.qty>1?l.amount/l.qty:l.amount)]),['','','Total','','',money(J.cost)]);
   add('6. BFI Portal',['Field','Enter'],[
     ['Invoice Number',invNoTxt],['Invoice Date',J.x.date||''],['Amount',money(J.sale)],['Currency','QAR'],
     ['Description',title(o.mot||'Road')+' freight '+J.city+' to Doha – '+(J.com.split('– ')[1]||J.com)],['PO Reference',J.po.join(', ')],
