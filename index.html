@@ -177,6 +177,175 @@ td.inv{font-weight:700;white-space:nowrap}
 <script src="lib/tesseract.min.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
 <script>
+/* GeminiX Job Portal: pure rules for the J1 entry sheet (no page code here). */
+(function(root){
+const MONTHS={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};
+const r2=n=>Math.round((Number(n)||0)*100)/100;
+const num=v=>{ if(v==null||v==='') return 0; if(typeof v==='number') return v; let s=String(v).trim().replace(/[^\d.,\-]/g,''); if(/^\-?\d+,\d{1,2}$/.test(s)) s=s.replace(',','.'); return parseFloat(s.replace(/,/g,''))||0; };
+const money=n=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+// exact price: up to 6 decimals, never rounded to 2 when it is not exact
+const exact=n=>{ const v=Number(n||0); const t=Math.round(v*1e6)/1e6; const s=t.toFixed(6).replace(/0+$/,'').replace(/\.$/,''); const [a,b='']=s.split('.'); const int=Number(a).toLocaleString('en-US'); return b.length<=2 ? int+'.'+b.padEnd(2,'0') : int+'.'+b; };
+const isExact2=n=>Math.abs(Math.round(n*100)-n*100)<1e-6;
+const title=s=>String(s||'').toLowerCase().replace(/\b([a-z])/g,c=>c.toUpperCase());
+const clean=s=>String(s==null?'':s).replace(/\s+/g,' ').trim();
+
+/* ---------- your invoice Excel ---------- */
+function parseXlsRows(rows){
+  const cells=rows.map(r=>(r||[]).map(c=>c==null?'':String(c)));
+  const all=cells.map(r=>r.join(' | ')).join('\n');
+  const d={lines:[],po:[],src:'Excel'}; let m;
+  if(m=all.match(/Invoice\s*no\s*:?\s*(\d+)/i)) d.invNo=m[1].padStart(5,'0').slice(-5);
+  if(m=all.match(/DATE\s*:?\s*(\d{1,2})[\/\-\s]([A-Za-z]{3})[A-Za-z]*[\/\-\s](\d{4})/i)) d.date=m[1].padStart(2,'0')+'/'+MONTHS[m[2].toLowerCase()]+'/'+m[3];
+  else if(m=all.match(/DATE\s*:?\s*(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/i)) d.date=m[1].padStart(2,'0')+'/'+m[2].padStart(2,'0')+'/'+m[3];
+  if(m=all.match(/SHIPPER\s*[-:]?\s*([^|\n]+)/i)) d.shipper=clean(m[1]).replace(/^[-:]\s*/,'');
+  if(m=all.match(/\bMOT\s*[-:]?\s*([^|\n]+)/i)) d.mot=clean(m[1]).replace(/^[-:]\s*/,'');
+  if(m=all.match(/PO\s*(?:NUMBERS?|NO\.?)\s*:?\s*([\d,\s\/&]+)/i)) d.po=m[1].split(/[,\s\/&]+/).filter(x=>/^\d{6,}$/.test(x));
+  if(m=all.match(/SCMLOG\s?\d{6}/i)) d.scm=m[0].replace(/\s/g,'').toUpperCase();
+  if(m=all.match(/GRAND\s*TOTAL[^\d]*([\d.,]+)/i)) d.total=num(m[1]);
+  const start=cells.findIndex(r=>r.some(c=>/^\s*DESCRIPTION\s*$/i.test(c)));
+  if(start>=0){
+    const hdr=cells[start]; const ci=re=>hdr.findIndex(c=>re.test(c));
+    const cD=ci(/^\s*DESCRIPTION/i), cQ=ci(/^\s*QTY/i), cP=ci(/PRICE|RATE/i), cT=ci(/^\s*(TOTAL|AMOUNT)/i);
+    for(let r=start+1;r<rows.length;r++){
+      const row=rows[r]||[]; const txt=cells[r].join(' ');
+      if(/sub\s*total|payment\s*method|grand\s*total/i.test(txt)) break;
+      const desc=clean(row[cD]); if(!desc) continue;
+      const qty=num(row[cQ])||1, price=num(row[cP]), total=num(row[cT])||r2(qty*price);
+      d.lines.push({desc,qty,price,total});
+    }
+  }
+  d.linesTotal=r2(d.lines.reduce((a,b)=>a+b.total,0));
+  if(!d.total) d.total=d.linesTotal;
+  return d;
+}
+
+/* ---------- what a charge is ---------- */
+function cat(text){
+  const t=String(text||'').toUpperCase();
+  if(/DATA\s*LOGG|TEMPERATURE\s*MONITOR|\bLOGGER\b/.test(t)) return 'logger';
+  if(/FR[IE]{1,2}GHT|EXW\s*\+/.test(t)) return 'freight';
+  if(/BAYAN|CUSTOM|HANDLING|LEGALI[SZ]|CLEARANCE|DECLARATION|DUTY/.test(t)) return 'customs';
+  if(/MISC/.test(t)) return 'misc';
+  if(/DEMURRAGE|DETENTION|WAITING/.test(t)) return 'demurrage';
+  if(/INSURANCE/.test(t)) return 'insurance';
+  return 'other:'+clean(t).slice(0,40);
+}
+function chargeCat(c){ const a=cat(c.description), b=c.detail?cat(c.detail):''; if(b==='logger'||a==='misc'&&b&&!b.startsWith('other')) return b; return a; }
+
+/* ---------- mode, places, products ---------- */
+const COUNTRIES=[[/saudi|\bksa\b/i,'Saudi Arabia'],[/turk/i,'Turkey'],[/emirates|\buae\b/i,'United Arab Emirates'],[/oman/i,'Oman'],[/kuwait/i,'Kuwait'],[/qatar/i,'Qatar'],[/bahrain/i,'Bahrain'],[/jordan/i,'Jordan'],[/egypt/i,'Egypt'],[/india/i,'India'],[/china/i,'China'],[/netherland|holland/i,'Netherlands'],[/germany/i,'Germany'],[/italy/i,'Italy'],[/spain/i,'Spain'],[/france/i,'France'],[/poland/i,'Poland'],[/belgium/i,'Belgium'],[/united\s*kingdom|\buk\b|england/i,'United Kingdom'],[/sri\s*lanka/i,'Sri Lanka'],[/pakistan/i,'Pakistan'],[/lebanon/i,'Lebanon'],[/greece/i,'Greece']];
+function place(s){
+  const p=String(s||'').replace(/\s+[A-Z]{2,4}\s*#.*$/,'').split(',').map(x=>x.trim()).filter(Boolean); if(!p.length) return {city:'',country:'',text:''};
+  let c=p.length>=2?p[p.length-1]:''; const hit=COUNTRIES.find(([re])=>re.test(c)); c=hit?hit[1]:title(c);
+  let city=p.length>=2?p[p.length-2]:p[0]; const codes={AMS:'Amsterdam',DOH:'Doha',RUH:'Riyadh',DXB:'Dubai',IST:'Istanbul',JED:'Jeddah',DMM:'Dammam'}; if(codes[city.toUpperCase()]) city=codes[city.toUpperCase()];
+  city=title(city); return {city,country:c,text:c?city+', '+c:city};
+}
+function modeOf(...s){ const t=s.join(' ').toLowerCase(); return /air/.test(t)?'air':/sea|ocean|fcl|lcl/.test(t)?'sea':'road'; }
+function productFor(c,mode,ksa){
+  if(c==='freight') return mode==='air'?'Air freight charges':mode==='sea'?'Sea freight charges':(ksa?'Door to door freight charges':'Freight charges');
+  if(c==='logger') return 'Data logger fee';
+  if(c==='customs') return 'Bayan charges';
+  return null;
+}
+const unitFor=mode=>mode==='air'?'Shipment':mode==='sea'?'Container':'Truck';
+function usdOf(qar,ex){ const u=qar/(ex||3.65); return Math.abs(u-Math.round(u*100)/100)<1e-6?u:null; }
+const fmtUsd=u=>{ const v=Number(u); return Number.isInteger(Math.round(v*100)/100)?v.toLocaleString('en-US'):v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); };
+
+/* ---------- invoice lines for Odoo ---------- */
+function invoiceLines(inv,osh){
+  const org=place(osh&&osh.origin), mode=modeOf(osh&&osh.mot||'',inv.mot||''), ksa=/saudi/i.test(org.country), city=org.city||'';
+  return inv.lines.map(l=>{
+    let c=cat(l.desc); if(c==='misc'&&/logger/i.test(l.desc)) c='logger';
+    const prod=l.prod||productFor(c,mode,ksa)||title(l.desc);
+    let desc=l.odooDesc||'';
+    if(!desc){
+      if(c==='freight'&&mode==='air') desc=(city?city+' to Doha, ':'')+'air freight';
+      else if(c==='freight'&&mode==='sea') desc=(city?city+' to Doha, ':'')+'sea freight'+(osh&&osh.shipment_type?' ('+osh.shipment_type+')':'');
+      else if(c==='freight'){ const u=!ksa?usdOf(l.price):null; desc=(city?city+' to Doha, ':'')+'full truck load'+(u?' · USD '+fmtUsd(u)+' × 3.65':''); }
+      else if(c==='logger') desc='Temperature monitoring, per truck';
+      else if(c==='customs') desc='Customs declaration and handling'+(l.qty>1?', per truck':'');
+      else desc=title(l.desc);
+    }
+    return {cat:c,prod,qty:l.qty,unit:l.unit||unitFor(mode),price:l.price,total:l.total,desc};
+  });
+}
+
+/* ---------- bill lines: one per invoice line, Oshaiger amounts ---------- */
+function billLines(invL,osh,refLine){
+  const warn=[], groups={};
+  (osh.charges||[]).forEach(c=>{ const k=chargeCat(c); (groups[k]=groups[k]||[]).push(c); });
+  const used=new Set();
+  const lines=invL.map((l,i)=>{
+    let k=l.cat; if(!groups[k]&&k==='misc'&&groups.logger) k='logger'; if(!groups[k]&&k==='logger'&&groups.misc) k='misc';
+    const g=groups[k]; let amount=0, src=[];
+    if(g&&!used.has(k)){ used.add(k); src=g; amount=r2(g.reduce((a,b)=>a+num(b.amount),0)); }
+    else if(g&&used.has(k)) warn.push('Invoice line '+(i+1)+' ('+l.prod+') has the same kind of charge as an earlier line, so it got no Oshaiger amount. Split the amount by hand.');
+    else warn.push('Oshaiger has no charge for invoice line '+(i+1)+' ('+l.prod+'). Its bill price is 0.');
+    let desc=l.desc;
+    if(l.cat==='freight'&&src.length){ const f=src[0]; const usd=String(f.currency||'').toUpperCase()==='USD'; const ex=num(f.ex_rate)||3.65;
+      const u=usd&&num(f.rate)?num(f.rate)/(l.qty||1)*(num(f.qty)||1):usdOf(amount/(l.qty||1),ex);
+      if(/USD\s*[\d,.]+\s*×\s*[\d.]+/.test(desc)) desc=u?desc.replace(/USD\s*[\d,.]+\s*×\s*[\d.]+/,'USD '+fmtUsd(u)+' × '+(usd?String(num(f.ex_rate)||3.65):'3.65')):desc.replace(/\s*·\s*USD\s*[\d,.]+\s*×\s*[\d.]+/,'');
+    }
+    const price=l.qty?amount/l.qty:amount;
+    if(amount&&!isExact2(price)) warn.push('Bill line '+(i+1)+': '+money(amount)+' ÷ '+l.qty+' is not exact. Enter price '+exact(price)+' or change the quantity.');
+    return {prod:l.prod,qty:l.qty,unit:l.unit,price,amount,desc,ref:i===0?refLine:'',from:src.map(c=>clean(c.description+(c.detail?' / '+c.detail:''))).join(' + ')};
+  });
+  Object.keys(groups).forEach(k=>{ if(used.has(k)) return; const g=groups[k], amount=r2(g.reduce((a,b)=>a+num(b.amount),0));
+    const name=clean(g.map(c=>c.description+(c.detail?' / '+c.detail:'')).join(' + '));
+    warn.push('Oshaiger charges '+money(amount)+' for "'+name+'", which is not on your invoice. It is added as an extra bill line.');
+    lines.push({prod:productFor(k,'road',false)||title(g[0].description),qty:1,unit:invL[0]?invL[0].unit:'Truck',price:amount,amount,desc:title(name),ref:lines.length?'':refLine,from:name,extra:true}); });
+  return {lines,warn};
+}
+
+/* ---------- Oshaiger invoice read ---------- */
+const OSH_FIELDS=['invoice_no','invoice_date','due_date','terms','reference','shipment_no','shipment_type','mot','service','incoterms','origin','destination','etd','eta','shipper','consignee','mbl_mawb','hbl_hawb','commodity','pieces','gross_weight','chargeable_weight','volume','cntr','remarks','sub_total','total'];
+function normDate(s){ s=clean(s); if(!s) return ''; let m;
+  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)) return m[3].padStart(2,'0')+'/'+m[2].padStart(2,'0')+'/'+m[1];
+  if(m=s.match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/)) return m[2].padStart(2,'0')+'/'+(MONTHS[m[1].toLowerCase()]||'??')+'/'+m[3];
+  if(m=s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/)) return m[1].padStart(2,'0')+'/'+m[2].padStart(2,'0')+'/'+m[3];
+  return s; }
+function normOsh(o){
+  o=Object.assign({},o||{}); OSH_FIELDS.forEach(k=>{ if(o[k]==null) o[k]=''; if(typeof o[k]!=='number') o[k]=clean(o[k]); });
+  o.invoice_no=o.invoice_no.toUpperCase().replace(/\s/g,'').replace(/^INV(\d)/,'INV-$1');
+  o.reference=o.reference.toUpperCase().replace(/\s/g,''); o.shipment_no=o.shipment_no.toUpperCase().replace(/\s/g,'').replace(/^S0L/,'SOL');
+  o.invoice_date=normDate(o.invoice_date); o.due_date=normDate(o.due_date);
+  o.total=num(o.total); o.sub_total=num(o.sub_total);
+  o.charges=(o.charges||[]).map(c=>({description:clean(c.description).toUpperCase(),detail:clean(c.detail).toUpperCase(),qty:num(c.qty)||1,uom:clean(c.uom),rate:num(c.rate),currency:clean(c.currency).toUpperCase()||'QAR',ex_rate:num(c.ex_rate),amount:r2(num(c.amount))})).filter(c=>c.description||c.amount);
+  o.chargesTotal=r2(o.charges.reduce((a,b)=>a+b.amount,0));
+  return o;
+}
+/* checks one read: lines add up to the total, each amount = qty × rate (× ex rate) */
+function checkOsh(o){
+  const p=[];
+  if(!o.invoice_no||!/^INV-20\d{2}-\d{4,6}$/.test(o.invoice_no)) p.push('invoice number');
+  if(!/^\d{2}\/\d{2}\/20\d{2}$/.test(o.invoice_date)) p.push('invoice date');
+  if(!/^SCMLOG\d{6}$/.test(o.reference)) p.push('reference (SCMLOG)');
+  if(!o.charges.length) p.push('charges');
+  if(o.total&&Math.abs(o.chargesTotal-o.total)>0.005) p.push('charges add up to '+money(o.chargesTotal)+', not the total '+money(o.total));
+  o.charges.forEach((c,i)=>{ if(c.rate){ const calc=c.qty*c.rate*(c.currency==='USD'?(c.ex_rate||3.65):1); if(Math.abs(calc-c.amount)>0.011) p.push('charge '+(i+1)+': '+c.qty+' × '+c.rate+(c.currency==='USD'?' × '+(c.ex_rate||3.65):'')+' = '+money(calc)+', not '+money(c.amount)); } });
+  return p;
+}
+const cmpVal=(k,v)=>{ v=String(v==null?'':v); if(/weight|pieces|volume/.test(k)) return (v.match(/[\d.]+/g)||[]).join(' '); return v.toUpperCase().replace(/[^A-Z0-9]/g,''); };
+/* two independent reads: pick the one that passes the checks, list every field they disagree on */
+function reconcile(a,b){
+  const A=normOsh(a), B=b?normOsh(b):null, pa=checkOsh(A), pb=B?checkOsh(B):null;
+  let best=A, other=B, bp=pa;
+  if(B&&pb.length<pa.length){ best=B; other=A; bp=pb; }
+  const diff=[];
+  if(other){
+    OSH_FIELDS.forEach(k=>{ if(cmpVal(k,best[k])!==cmpVal(k,other[k])) diff.push({field:k,a:best[k],b:other[k]}); });
+    const ca=best.charges.map(c=>money(c.amount)).join(' + '), cb=other.charges.map(c=>money(c.amount)).join(' + ');
+    if(ca!==cb) diff.push({field:'charges',a:ca,b:cb});
+  }
+  return {o:best,problems:bp,diff,readTwice:!!B};
+}
+
+const api={MONTHS,num,money,exact,isExact2,r2,title,clean,parseXlsRows,cat,chargeCat,place,modeOf,productFor,unitFor,invoiceLines,billLines,normOsh,checkOsh,reconcile,normDate,OSH_FIELDS};
+if(typeof module!=='undefined') module.exports=api; else root.GXL=api;
+})(this);
+
+</script>
+<script>
 const $=id=>document.getElementById(id);
 const S={inv:null,pack:null,packPages:0,removed:new Set(),cover:{},why:{},pod:[],xls:null,xdata:null,text:[],scanDone:false};
 let PG=[], scanId=0, OCR=null;
@@ -731,18 +900,14 @@ function buildJ1(){
     else if(prod==='Bayan charges') desc='Customs declaration and handling'+(l.qty>1?', per truck':'');
     return {prod,qty:l.qty,unit:isAir?'Shipment':isSea?'Container':'Truck',price:l.price,total:l.total,desc};
   });
-  const hasLogger=invLines.some(l=>l.prod==='Data logger fee');
   const gem='Gemini INV '+(no||'000??');
-  const billLines=o.charges.map(c=>{
-    let prod, label;
-    if(/DATA\s*LOGGER/.test(c.sub)){ prod='Data logger fee'; label=title(c.sub).replace(/\(\s+/,'('); }
-    else if(/FREIGHT/.test(c.name)){ prod=isKsa?'Door to door freight charges':'Freight charges'; label='Freight charges'+(!isKsa&&c.usd&&c.rate?' (USD '+money(c.rate).replace(/\.00$/,'')+' × '+(c.ex||3.65)+')':''); }
-    else if(/CUSTOM|BAYAN/.test(c.name+' '+c.sub)){ prod='Bayan charges'; label=title(c.sub||c.name).replace(/ & /g,' & '); }
-    else if(/MISC/.test(c.name)&&hasLogger){ prod='Data logger fee'; label='Miscellaneous charges (data logger)'; }
-    else { prod=title(c.name); label=title(c.sub||c.name); }
-    return {prod,label,label2:[o.sol,scm,gem].filter(Boolean).join(' · '),qty:c.qty,amount:c.amount};
-  });
-  const sale=x.total||invLines.reduce((a,b)=>a+b.total,0), cost=o.total||billLines.reduce((a,b)=>a+b.amount,0);
+  // bill lines follow the invoice lines one by one: same product, qty, unit and description, with the Oshaiger amounts
+  const ivc=invLines.map((l,i)=>{ const d=(x.lines[i]||{}).desc||l.prod; let c=GXL.cat(d); if(c==='misc'&&/logger/i.test(d)) c='logger'; return Object.assign({},l,{cat:c}); });
+  const oshC={charges:o.charges.map(c=>({description:c.name,detail:c.sub||'',qty:c.qty,rate:c.rate,currency:c.usd?'USD':'QAR',ex_rate:c.ex||(c.usd?3.65:0),amount:c.amount}))};
+  const BLR=GXL.billLines(ivc,oshC,[o.sol,scm,gem].filter(Boolean).join(' · '));
+  const billLines=BLR.lines.map(b=>({prod:b.prod,label:b.desc,label2:b.ref,qty:b.qty,unit:b.unit,price:b.price,amount:b.amount,from:b.from,extra:b.extra}));
+  const billWarn=BLR.warn;
+  const sale=x.total||invLines.reduce((a,b)=>a+b.total,0), cost=GXL.r2(billLines.reduce((a,b)=>a+b.amount,0));
   const keptPages=kept().map(i=>i+1);
   // BL / CMR best guess, only from pages that go to Baladna
   let bl='', blFrom='';
@@ -750,7 +915,7 @@ function buildJ1(){
   for(const {p,t} of kt){ const m=t.match(/\bCMR\b[^\n]{0,25}?(?:No\.?|N[o°º]|#|Number)?\s*[:.\-]?\s*([A-Z]{0,4}\d[\dA-Z\-\/]{4,})/i); if(m){ bl=m[1]; blFrom='CMR, page '+p; break; } }
   if(!bl) for(const {p,t} of kt){ const m=t.match(/\b(?:INVOICE|FATURA)\s*(?:No|Number|N[o°º])\.?\s*[:.]?\s*([A-Z]{0,4}\d[\dA-Z\-\/]{4,})/i); if(m){ bl=m[1]; blFrom='supplier invoice, page '+p; break; } }
   if(!bl) for(const {p,t} of kt){ const m=t.match(/\b[A-Z]{3}20\d{2}\d{9}\b/); if(m){ bl=m[0]; blFrom='supplier e-invoice, page '+p; break; } }
-  return {no,x,o,origin,dest,isKsa,isAir,isSea,city,po,scm,com,decl,port,trucks,invLines,billLines,sale,cost,keptPages,bl,blFrom};
+  return {no,x,o,origin,dest,isKsa,isAir,isSea,city,po,scm,com,decl,port,trucks,invLines,billLines,billWarn,sale,cost,keptPages,bl,blFrom};
 }
 
 function cell(v){ const td=document.createElement('td'); td.className='cv'; td.textContent=v==null?'':String(v); td.title='Click to copy · double-click to edit';
@@ -774,7 +939,9 @@ function renderJ1(){
   if(need.length){ st.hidden=false; st.textContent='Waiting for '+need.join(' and ')+'. Add them in Merge files.'; $('j1acts').hidden=true; $('tJ1').classList.toggle('ready',false); return; }
   const J=buildJ1(), o=J.o; st.hidden=false; const xd=J.x.date||''; if(o.date && xd){ if(o.date.includes('??')) o.date=o.date.replace('??',xd.slice(3,5)); if(o.date.slice(-4)!==xd.slice(-4)) o.date=o.date.slice(0,6)+xd.slice(-4); }
   const warn=[]; if(S.scanError) warn.push('the pages could not be read ('+S.scanError+'), so the Oshaiger values are missing'); if(!o.billRef||o.billRefUnsure) warn.push('Oshaiger invoice number (Bill Reference)'); if(o.pvDiff) warn.push('pieces ('+o.pieces+') and volume ('+o.volume+') differ'); if(!J.origin) warn.push('origin'); if(!J.billLines.length) warn.push('bill lines');
-  if(Math.abs((o.total||0)-J.billLines.reduce((a,b)=>a+b.amount,0))>0.5 && J.billLines.length) warn.push('bill total (lines do not add up)');
+  if(o.total && Math.abs(o.total-J.cost)>0.005 && J.billLines.length) warn.push('bill lines add up to '+money(J.cost)+', but the Oshaiger total is '+money(o.total));
+  (o.charges||[]).forEach((c,i)=>{ if(c.rate){ const calc=c.qty*c.rate*(c.usd?(c.ex||3.65):1); if(Math.abs(calc-c.amount)>0.011) warn.push('Oshaiger charge '+(i+1)+': '+c.qty+' × '+c.rate+(c.usd?' × '+(c.ex||3.65):'')+' = '+money(calc)+', not '+money(c.amount)); } });
+  J.billWarn.forEach(w=>warn.push(w));
   st.textContent = warn.length ? 'Ready, but check: '+warn.join(', ')+'. The Oshaiger invoice was read from a scan, so look over every value.' : 'Ready. The Oshaiger invoice was read from a scan, so look over every value before you enter it.';
   $('j1acts').hidden=false;
   const invNoTxt='INV/2026/'+(J.no||'00000');
@@ -793,8 +960,8 @@ function renderJ1(){
   T.push('Terms box: PO No. '+J.po.join(' / '));
   add('4. Bill (Oshaiger): Header',['Field','Enter'],[
     ['Vendor','Standard Oshaiger Logistic'],['Bill Reference',o.billRef],['Bill Date',o.date||((J.x.date||'')+' (check Oshaiger date)')],['Accounting Date',J.x.date||o.date||''],['Reference',J.scm]]);
-  add('5. Bill: Lines',['#','Product','Label (line 1)','Label (line 2, Shift+Enter)','Qty','Price'],
-    J.billLines.map((l,i)=>[i+1,l.prod,l.label,i===0?l.label2:'',l.qty,money(l.qty>1?l.amount/l.qty:l.amount)]),['','','Total','','',money(J.cost)]);
+  add('5. Bill: Lines (same as the invoice lines, Oshaiger amounts)',['#','Product','Label (line 1)','Label (line 2, Shift+Enter)','Qty','Unit','Price','Amount','From Oshaiger line'],
+    J.billLines.map((l,i)=>[i+1,l.prod,l.label,l.label2||'',l.qty,l.unit,GXL.exact(l.price),money(l.amount),l.from||'none']),['','','','','','','Total',money(J.cost),'Oshaiger total '+money(o.total||0)]);
   add('6. BFI Portal',['Field','Enter'],[
     ['Invoice Number',invNoTxt],['Invoice Date',J.x.date||''],['Amount',money(J.sale)],['Currency','QAR'],
     ['Description',title(o.mot||'Road')+' freight '+J.city+' to Doha – '+(J.com.split('– ')[1]||J.com)],['PO Reference',J.po.join(', ')],
