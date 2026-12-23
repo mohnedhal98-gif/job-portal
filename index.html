@@ -382,7 +382,7 @@ function estCat(t){
   if(/STORAGE|DEMURRAGE|DETENTION|WAITING/.test(t)) return 'storage';
   return 'freight'; // freight, EXW / pick-up, airline, fuel, security, origin handling: all part of the quoted rate
 }
-const EST_PROD={aviation:'Expenses',transport:'Expenses',duty:'Expenses',customs:'Customs clearance charges',do:'Delivery order (DO) charges',thc:'Terminal handling charges (THC)',doc:'Documentation fee',storage:'Expenses'};
+const EST_PROD={aviation:'Qatar Aviation charges',transport:'Transportation charges',duty:'Expenses',customs:'Customs clearance charges',do:'Delivery order (DO) charges',thc:'Terminal handling charges (THC)',doc:'Documentation fee',storage:'Expenses'};
 const EST_NAME={aviation:'Airport handling (Qatar Aviation), at actual',transport:'Delivery transportation, at actual',duty:'Customs duty (at actual)',customs:'Customs clearance',do:'Delivery order (DO)',thc:'Terminal handling (THC)',doc:'Documentation',storage:'Storage / demurrage (at actual)'};
 // one Oshaiger charge in the order currency: USD charges keep their USD value (qty x rate), QAR charges are divided by 3.65 for a USD order
 function estAmt(c,cur){
@@ -446,7 +446,7 @@ function estFromXls(lines,osh,mode){
   lines.forEach((l,i)=>{
     l=Object.assign({},l,{desc:fixSp(l.desc)});
     const k=estCat(l.desc), qty=num(l.qty)||1, price=num(l.price);
-    const unit=k==='freight'?(mode==='air'&&qty>1?'kg':mode==='air'?'Shipment':mode==='sea'?'Container':'Truck'):'Units';
+    const unit=k==='freight'?(mode==='air'&&qty>1?'kg':mode==='air'?'Shipment':mode==='sea'?'Container':'Truck'):(k==='aviation'||k==='transport'||k==='customs'||k==='do'||k==='doc')?'Shipment':k==='thc'?'Container':'Units';
     const prod=k==='freight'?estProduct(mode,unit):(EST_PROD[k]||'Expenses');
     const u=price/3.65;
     inv.push({kind:k,prod,qty,unit,price,amount:r2(num(l.total)||qty*price),desc:title(l.desc),usd:k==='freight'&&isExact2(u)?u:null,extra:false});
@@ -461,7 +461,7 @@ function estFromXls(lines,osh,mode){
   });
   Object.keys(groups).forEach(k=>{ if(used.has(k)) return; const g=groups[k];
     g.forEach(c=>{ const a=r2(num(c.amount)), name=clean(title(String(c.description).replace(/CLEARANC\b/,'CLEARANCE')));
-      bill.push({kind:k,prod:EST_PROD[k]||'Expenses',qty:1,unit:'Units',price:a,amount:a,desc:name,from:clean(c.description),extra:true});
+      bill.push({kind:k,prod:EST_PROD[k]||'Expenses',qty:1,unit:(k==='aviation'||k==='transport'||k==='customs'||k==='do'||k==='doc')?'Shipment':'Units',price:a,amount:a,desc:name,from:clean(c.description),extra:true});
       warn.push('Oshaiger charges '+money(a)+' QAR for '+name+', which is not in your Excel. It is added to the bill (yellow). Add it to your invoice too if Estithmar pays it at actual'); }); });
   const sale=r2(inv.reduce((a,b)=>a+b.amount,0)), cost=r2(bill.reduce((a,b)=>a+b.amount,0));
   return {inv,bill,warn,sale,cost};
@@ -1221,7 +1221,19 @@ function renderJ1E(st,box){
   // gross can never be more than chargeable; if the sharp read says so, trust the full-page read
   let gross=(o.weight||'').replace(/,/g,''); if(GXL.num(chg)&&GXL.num(gross)>GXL.num(chg)){ if(o.grossPage&&GXL.num(o.grossPage)<=GXL.num(chg)) gross=o.grossPage; else warn.push('gross weight ('+gross+') is more than the chargeable weight ('+chg+'): check it'); }
   const allTxt=S.text.filter((_,i)=>!S.removed.has(i)).join('\n');
-  const decl=[...new Set((allTxt.match(/\b[5S][LI1l][I1lL]\d{11}\b/g)||[]).map(d=>'5LI'+d.slice(3)))];
+  // Qatar customs declaration no.: 5 + letter + I + 11 digits (e.g. 5AI51044572964 air, 5LI41044395003 land); OCR often reads the I as 1
+  const decl=[...new Set([...allTxt.matchAll(/\b5\s?([A-Z])\s?[I1lL|]\s?(\d{11})\b/g)].map(m=>'5'+m[1]+'I'+m[2]))];
+  // flight: airline code + number (from the delivery order / AWB pages), e.g. QR0893; sea: vessel from the BL
+  let flight=''; { const fm=allTxt.match(/Flight[\s\S]{0,60}?\b(QR|EK|EY|TK|SV|GF|WY|MS|CX|SQ|LH|AF|KL|BA|FZ|G9|J9|KU|RJ|ET|AI|6E|PK|UL|CZ|MU|CA)\s?([O0\d]{3,5})\b/)||allTxt.match(/\b(QR|EK|EY|TK|SV|GF|WY|MS|CX|SQ|LH|AF|KL|BA|FZ|G9|J9|KU|RJ|ET|AI|6E|PK|UL|CZ|MU|CA)\s?([O0\d]{3,5})\s+\d{1,2}[-\s][A-Z][a-z]{2}/);
+    if(fm){ let d=fm[2].replace(/O/g,'0'); if(d.length>4) d=d.slice(-4); flight=fm[1]+d; const dd=allTxt.slice(allTxt.indexOf(fm[0])).match(/(\d{1,2})[-\s]([A-Z][a-z]{2})[-\s](20\d{2})/); if(dd&&MONTHS[dd[2].toLowerCase()]) flight+=' / '+dd[1].padStart(2,'0')+' '+dd[2]+' '+dd[3]; } }
+  if(!flight&&mode==='sea'){ const vm=allTxt.match(/Vessel(?:\s*(?:\/|&|and)\s*Voy(?:age)?)?(?:\s*No\.?)?\s*[:.]?\s*([A-Z][A-Z0-9 .\-]{3,30}?)(?:\s{2,}|\n|Voy)/i); if(vm) flight=vm[1].trim(); }
+  // MAWB from the delivery order / AWB if the Oshaiger invoice did not show it
+  if(!o.mawb&&mode==='air'){ const mm=allTxt.match(/MAWB[^\n\d]{0,20}(\d{3})\s?[-–]\s?(\d{8})/i)||allTxt.match(/\b(\d{3})\s?[-–]\s?(\d{8})\b/); if(mm) o.mawb=mm[1]+'-'+mm[2]; }
+  // containers (sea): ISO numbers on any kept page
+  if(!o.cntr&&mode==='sea'){ const cs=[...new Set((allTxt.match(/\b[A-Z]{3}U\s?\d{7}\b/g)||[]).map(x=>x.replace(/\s/g,'')))]; o.cntr=cs.join(', '); }
+  // customs receipt: duty and fees paid, check Oshaiger charged them
+  { const cr=allTxt.match(/Total\s*Amount\s*\(?QAR\)?\s*[:.]?\s*([\d,]+(?:\.\d{1,2})?)/i); const dutyOsh=(o.charges||[]).some(c=>/DUTY|DUTIES/i.test(c.name+' '+(c.sub||'')));
+    if(cr&&/Customs\s*Duties|GENERAL\s*AUTHORITY\s*OF\s*CUSTOMS/i.test(allTxt)&&!dutyOsh&&!(X&&X.lines.some(l=>/DUTY/i.test(l.desc)))) warn.push('the customs receipt in the package shows duty and fees of QAR '+money(GXL.num(cr[1]))+' paid, but Oshaiger has not charged it. Check who paid it (Estithmar direct, or Oshaiger will bill it later)'); }
   const toQatar=/qatar|doha/i.test(o.dest||'');
   const port=!toQatar?'':mode==='air'?'Hamad International Airport':mode==='sea'?'Hamad Port':'Abu Samra';
   const tdoc=o.mawb?(mode==='air'?'MAWB ':'MBL ')+o.mawb+(o.hawb?' / '+(mode==='air'?'HAWB ':'HBL ')+o.hawb:''):(o.hawb?(mode==='air'?'HAWB ':'HBL ')+o.hawb:(o.awb||'from the AWB or BL page'));
@@ -1231,7 +1243,7 @@ function renderJ1E(st,box){
     ['Origin',cityCountry(o.origin)],['Destination',cityCountry(o.dest)],['Shipper',title(o.shipper)],['Consignee',o.consignee?title(o.consignee):''],
     ['Commodity',o.commodity],['Your Reference',job],
     ['Pieces',o.pieces],['Gross Weight (kg)',gross],['Chargeable Weight (kg)',chg],['Volume',o.volume?o.volume+' package(s)':''],
-    ['Customs Declaration #',decl.join(' / ')||'from the customs declaration page, if any'],['Transport Document #',tdoc],['Vessel / Flight','from the AWB or BL page'],['Container #',o.cntr||(mode==='sea'?'from the BL page':'')],
+    ['Customs Declaration #',decl.join(' / ')||'from the customs declaration page, if any'],['Transport Document #',tdoc],['Vessel / Flight',flight||'from the AWB or BL page'],['Container #',o.cntr||(mode==='sea'?'from the BL page':'')],
     ['Entry Port',port],['ETD',o.etd||''],['ETA',o.eta||''],['POD Date',S.pod.length?'the date on the signed delivery note':'leave empty (no delivery note yet)']]);
   const invRows=E.inv.map((l,i)=>[i+1,l.prod,l.qty,l.unit,GXL.exact(l.price),money(l.amount),l.kind==='freight'?route+usdP(l.usd):l.desc]);
   add('3. Invoice: Lines',['#','Product','Qty','Unit','Price','Amount','Description'],invRows,['','Total','','','',money(E.sale),''],E.inv.map(l=>!!l.extra));
@@ -1245,6 +1257,7 @@ function renderJ1E(st,box){
     ['Package pages kept',kept().length?kept().map(i=>i+1).join(', ')+' ('+kept().length+' pages)':'none'],['Pages taken out',[...S.removed].sort((a,b)=>a-b).map(i=>(i+1)+' ('+pageNote(i)+')').join('; ')||'none'],['Pages kept with text covered',kept().filter(coverOf).map(i=>(i+1)+' ('+coverOf(i).words.join(', ')+')').join('; ')||'none'],['Delivery note',S.pod.length?S.pod.map(f=>f.name).join(', '):'not added yet (Estithmar is invoiced after delivery)']]);
   const exS=E.sale-E.freightSale;
   add('7. Profit (QAR)',['','Sale','Cost','Profit'],[['Freight',money(E.freightSale),money(E.freightCost),money(E.freightSale-E.freightCost)],...(exS?[['Charges at actual',money(exS),money(E.cost-E.freightCost),money(exS-(E.cost-E.freightCost))]]:[]),['Total',money(E.sale),money(E.cost),money(E.sale-E.cost)]]);
+  st.textContent=(warn.length?'Ready, but check: '+warn.join('; ')+'.':'Ready.')+' The Oshaiger invoice was read from a scan, so look over every value before you enter it.';
   J1TEXT='# J1 Estithmar: '+(job||'job')+(no?' (INV '+parseInt(no,10)+')':'')+'\n\n'+T.join('\n\n');
 }
 $('bCopyJ1').onclick=async()=>{ try{ await navigator.clipboard.writeText(J1TEXT); say('J1 copied.','ok','status'); $('bCopyJ1').textContent='Copied'; setTimeout(()=>$('bCopyJ1').textContent='Copy whole J1 as text',1200);}catch(e){} };
