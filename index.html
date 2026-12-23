@@ -125,26 +125,26 @@ select{font:inherit;font-size:16px;padding:9px 11px;border:1px solid var(--line)
 
 <main>
 <div class="view" id="vMerge">
-  <div><h1>Merge files</h1><p class="lead" id="leadE" hidden>Estithmar job: type the sales order line (or drop the sales order PDF), then add the Oshaiger package and the signed Gemini X delivery note. The J1 sheet then shows what to check after Create Invoice on the sales order and Create Bill on the purchase order. Oshaiger's invoice and any page that shows Oshaiger are taken out.</p><p class="lead" id="leadB">Add your invoice Excel, the Oshaiger package and the POD. The J1 entry sheet is then ready, and you can download the supporting documents. Oshaiger's invoice and any page that shows Oshaiger are taken out, and the POD goes last.</p></div>
+  <div><h1>Merge files</h1><p class="lead" id="leadE" hidden>Estithmar job: type our quoted rate (or drop our quotation PDF), then add the Oshaiger package and the signed Gemini X delivery note. The J1 sheet then shows the invoice and the bill to enter in Odoo, the same way as Baladna. Oshaiger's invoice and any page that shows Oshaiger are taken out.</p><p class="lead" id="leadB">Add your invoice Excel, the Oshaiger package and the POD. The J1 entry sheet is then ready, and you can download the supporting documents. Oshaiger's invoice and any page that shows Oshaiger are taken out, and the POD goes last.</p></div>
 
-  <div class="card" id="cardE" hidden><header><span class="n">1</span><h2>Sales order (Odoo)</h2><span class="help">our price · from the confirmed GXQ order</span></header><div class="body">
+  <div class="card" id="cardE" hidden><header><span class="n" id="nE">1</span><h2>Job details</h2><span class="help">job ref. and PO · our rate only if there is no Excel</span></header><div class="body">
     <div id="lSo"></div>
-    <div class="drop" id="dSo" tabindex="0" role="button"><strong>Drop the sales order or quotation PDF from Odoo</strong> (optional) or type the values below</div>
+    <div class="drop" id="dSo" tabindex="0" role="button"><strong>Drop our quotation PDF</strong> (optional) or type the values below</div>
     <input type="file" id="iSo" accept="application/pdf" hidden>
     <div class="grid">
-      <div class="fld"><label for="eSo">Sales order</label><input type="text" id="eSo" placeholder="GXQ/2026/0006"></div>
+      <div class="fld"><label for="eSo">Quotation no. <span class="help">optional</span></label><input type="text" id="eSo" placeholder="GXQ/2026/0006"></div>
       <div class="fld"><label for="eJob">Estithmar job ref.</label><input type="text" id="eJob" placeholder="MAR-11934"></div>
       <div class="fld"><label for="ePo">Estithmar PO</label><input type="text" id="ePo" placeholder="PO-4600018666"></div>
       <div class="fld"><label for="eCur">Currency</label><select id="eCur"><option>USD</option><option>QAR</option></select></div>
-      <div class="fld"><label for="eQty">Quantity</label><input type="text" id="eQty" inputmode="decimal" placeholder="699"></div>
+      <div class="fld"><label for="eQty">Quantity <span class="help">empty = Oshaiger weight</span></label><input type="text" id="eQty" inputmode="decimal" placeholder="from Oshaiger"></div>
       <div class="fld"><label for="eUnit">Unit</label><select id="eUnit"><option>kg</option><option>Shipment</option><option>Container</option><option>Truck</option></select></div>
-      <div class="fld"><label for="ePrice">Unit price</label><input type="text" id="ePrice" inputmode="decimal" placeholder="7.60"></div>
-      <div class="fld"><label for="eInv">Invoice no. <span class="help">after posting, for the file name</span></label><input type="text" id="eInv" inputmode="numeric" placeholder="e.g. 118"></div>
+      <div class="fld"><label for="ePrice">Our rate</label><input type="text" id="ePrice" inputmode="decimal" placeholder="7.60"></div>
+      <div class="fld"><label for="eInv">Gemini invoice no.</label><input type="text" id="eInv" inputmode="numeric" placeholder="e.g. 118"></div>
     </div>
-    <div class="note" id="eNote">One line, the same as the sales order line. Odoo fills the invoice from the sales order; these values are used to check it and to work out the bill.</div>
+    <div class="note" id="eNote">Our rate per unit, as quoted. The quantity is taken from the Oshaiger invoice (final chargeable weight, shipments or containers) unless you type one.</div>
   </div></div>
 
-  <div class="card" id="cardB"><header><span class="n">1</span><h2>Your invoice Excel</h2><span class="help">your selling price and the Baladna PO</span></header><div class="body">
+  <div class="card" id="cardB"><header><span class="n">1</span><h2>Your invoice Excel</h2><span class="help" id="xlsHelp">your selling price and the Baladna PO</span></header><div class="body">
     <div class="fld"><label for="fInv">Invoice number</label><input type="text" id="fInv" inputmode="numeric" placeholder="e.g. 95"></div>
     <div id="lXls"></div>
     <div class="drop" id="dXls" tabindex="0" role="button"><strong>Drop the invoice Excel</strong> or click to choose</div>
@@ -377,11 +377,13 @@ function estCat(t){
   if(/\bD\.?\s?O\b|DELIVERY\s*ORDER/.test(t)) return 'do';
   if(/\bTHC\b|TERMINAL/.test(t)) return 'thc';
   if(/DOCUMENT/.test(t)) return 'doc';
+  if(/AV[AI]{1,3}T[IO]{1,2}N|AIRPORT|TERMINAL\s*CHARGE|HANDLING/.test(t)) return 'aviation';
+  if(/TRANSPORT|DELIVERY\s*CHARGE|TRUCKING|LOCAL\s*DELIVERY/.test(t)) return 'transport';
   if(/STORAGE|DEMURRAGE|DETENTION|WAITING/.test(t)) return 'storage';
   return 'freight'; // freight, EXW / pick-up, airline, fuel, security, origin handling: all part of the quoted rate
 }
-const EST_PROD={duty:'Expenses',customs:'Customs clearance charges',do:'Delivery order (DO) charges',thc:'Terminal handling charges (THC)',doc:'Documentation fee',storage:'Expenses'};
-const EST_NAME={duty:'Customs duty (at actual)',customs:'Customs clearance',do:'Delivery order (DO)',thc:'Terminal handling (THC)',doc:'Documentation',storage:'Storage / demurrage (at actual)'};
+const EST_PROD={aviation:'Expenses',transport:'Expenses',duty:'Expenses',customs:'Customs clearance charges',do:'Delivery order (DO) charges',thc:'Terminal handling charges (THC)',doc:'Documentation fee',storage:'Expenses'};
+const EST_NAME={aviation:'Airport handling (Qatar Aviation), at actual',transport:'Delivery transportation, at actual',duty:'Customs duty (at actual)',customs:'Customs clearance',do:'Delivery order (DO)',thc:'Terminal handling (THC)',doc:'Documentation',storage:'Storage / demurrage (at actual)'};
 // one Oshaiger charge in the order currency: USD charges keep their USD value (qty x rate), QAR charges are divided by 3.65 for a USD order
 function estAmt(c,cur){
   const amt=r2(num(c.amount));
@@ -414,6 +416,56 @@ function estLines(so,osh){
   const sale=r2(soL.reduce((a,l)=>a+(num(l.qty)||1)*num(l.price),0)), cost=r2(bill.reduce((a,b)=>a+b.amount,0));
   return {cur,soLines:soL,bill,extra,warn,sale,cost};
 }
+function estJob(our,osh){
+  const warn=[], inv=[], bill=[]; const fx=our.cur==='USD'?3.65:1; const r4=x=>Math.round(x*1e4)/1e4;
+  const fr=[], ex=[]; (osh.charges||[]).forEach(c=>{ (estCat(c.description+' '+(c.detail||''))==='freight'?fr:ex).push(c); });
+  const qty=num(our.qty)||1, priceQ=r4(num(our.price)*fx);
+  const frAmt=r2(fr.reduce((a,c)=>a+num(c.amount),0));
+  const usdOur=our.cur==='USD'?num(our.price):num(our.price)/3.65;
+  const fUsd=fr.length===1&&String(fr[0].currency).toUpperCase()==='USD'&&num(fr[0].rate)?num(fr[0].rate)/qty*(num(fr[0].qty)||1):frAmt/3.65/qty;
+  inv.push({kind:'freight',prod:our.prod,qty,unit:our.unit,price:priceQ,amount:r2(qty*priceQ),usd:isExact2(usdOur)?usdOur:null});
+  const bp=qty?frAmt/qty:frAmt;
+  if(!fr.length) warn.push('Oshaiger has no freight charge, so the freight bill line is 0.');
+  const frFrom=fr.map(c=>clean(c.description+(c.detail?' / '+c.detail:''))).join(' + ');
+  if(frAmt&&!isExact2(bp)){ warn.push('Bill freight line: '+money(frAmt)+' ÷ '+qty+' needs more than 2 decimals, so it is entered as qty 1 at '+money(frAmt)+' with "'+qty+' '+our.unit+'" in the label');
+    bill.push({kind:'freight',prod:our.prod,qty:1,unit:our.unit,price:frAmt,amount:frAmt,qtyNote:qty+' '+our.unit,usd:isExact2(fUsd)?fUsd:null,from:frFrom}); }
+  else bill.push({kind:'freight',prod:our.prod,qty,unit:our.unit,price:bp,amount:frAmt,usd:isExact2(fUsd)?fUsd:null,from:frFrom});
+  ex.forEach(c=>{ const k=estCat(c.description+' '+(c.detail||'')), a=r2(num(c.amount));
+    const name=clean(title(String(c.description).replace(/CLEARANC\b/,'CLEARANCE')))+' (at actual)';
+    inv.push({kind:k,prod:EST_PROD[k],qty:1,unit:'Units',price:a,amount:a,desc:name,extra:true});
+    bill.push({kind:k,prod:EST_PROD[k],qty:1,unit:'Units',price:a,amount:a,desc:name,from:clean(c.description),extra:true}); });
+  if(ex.length) warn.push('Oshaiger charges '+money(ex.reduce((a,c)=>a+num(c.amount),0))+' QAR more ('+ex.map(c=>title(c.description)).join(', ')+'). They are on the invoice at actual (yellow lines). Delete a yellow line from the invoice if our quote already included it');
+  const sale=r2(inv.reduce((a,b)=>a+b.amount,0)), cost=r2(bill.reduce((a,b)=>a+b.amount,0));
+  return {inv,bill,warn,sale,cost,freightSale:inv[0].amount,freightCost:frAmt};
+}
+function estFromXls(lines,osh,mode){
+  const warn=[], groups={}, used=new Set();
+  (osh.charges||[]).forEach(c=>{ const k=estCat(c.description+' '+(c.detail||'')); (groups[k]=groups[k]||[]).push(c); });
+  const inv=[], bill=[];
+  const fixSp=t=>String(t||'').replace(/av[ai]{1,3}t[io]{1,2}n/ig,'Aviation').replace(/fr[ie]{2}ght/ig,'Freight').replace(/clearanc\b/ig,'Clearance').replace(/custo?ms?\b/ig,'Customs');
+  lines.forEach((l,i)=>{
+    l=Object.assign({},l,{desc:fixSp(l.desc)});
+    const k=estCat(l.desc), qty=num(l.qty)||1, price=num(l.price);
+    const unit=k==='freight'?(mode==='air'&&qty>1?'kg':mode==='air'?'Shipment':mode==='sea'?'Container':'Truck'):'Units';
+    const prod=k==='freight'?estProduct(mode,unit):(EST_PROD[k]||'Expenses');
+    const u=price/3.65;
+    inv.push({kind:k,prod,qty,unit,price,amount:r2(num(l.total)||qty*price),desc:title(l.desc),usd:k==='freight'&&isExact2(u)?u:null,extra:false});
+    const g=groups[k]; let amount=0, from='';
+    if(g&&!used.has(k)){ used.add(k); amount=r2(g.reduce((a,c)=>a+num(c.amount),0)); from=g.map(c=>clean(c.description+(c.detail?' / '+c.detail:''))).join(' + '); }
+    else warn.push('Oshaiger has no charge for invoice line '+(i+1)+' ('+title(l.desc)+'). Its bill price is 0');
+    const bp=qty?amount/qty:amount;
+    const fu=g&&g.length===1&&String(g[0].currency).toUpperCase()==='USD'&&num(g[0].rate)?num(g[0].rate)/qty*(num(g[0].qty)||1):null;
+    if(amount&&!isExact2(bp)){ warn.push('Bill line '+(i+1)+': '+money(amount)+' ÷ '+qty+' needs more than 2 decimals, so it is entered as qty 1 at '+money(amount)+' with "'+qty+' '+unit+'" in the label');
+      bill.push({kind:k,prod,qty:1,unit,price:amount,amount,desc:title(l.desc),qtyNote:qty+' '+unit,usd:k==='freight'&&fu&&isExact2(fu)?fu:null,from}); }
+    else bill.push({kind:k,prod,qty,unit,price:bp,amount,desc:title(l.desc),usd:k==='freight'&&fu&&isExact2(fu)?fu:null,from});
+  });
+  Object.keys(groups).forEach(k=>{ if(used.has(k)) return; const g=groups[k];
+    g.forEach(c=>{ const a=r2(num(c.amount)), name=clean(title(String(c.description).replace(/CLEARANC\b/,'CLEARANCE')));
+      bill.push({kind:k,prod:EST_PROD[k]||'Expenses',qty:1,unit:'Units',price:a,amount:a,desc:name,from:clean(c.description),extra:true});
+      warn.push('Oshaiger charges '+money(a)+' QAR for '+name+', which is not in your Excel. It is added to the bill (yellow). Add it to your invoice too if Estithmar pays it at actual'); }); });
+  const sale=r2(inv.reduce((a,b)=>a+b.amount,0)), cost=r2(bill.reduce((a,b)=>a+b.amount,0));
+  return {inv,bill,warn,sale,cost};
+}
 // Odoo sales order / quotation PDF text (text layer, exact): number, currency, lines, total, terms
 function parseSoText(t){
   t=String(t||''); const d={lines:[]}; let m;
@@ -433,7 +485,7 @@ function estProduct(mode,unit){ unit=String(unit||'').toLowerCase();
   if(mode==='air') return unit==='kg'?'Air freight charges per kg':'Air freight charges';
   return 'Freight charges'; }
 
-const api={estCat,estLines,estAmt,parseSoText,estProduct,MONTHS,num,money,exact,isExact2,r2,title,clean,parseXlsRows,cat,chargeCat,place,modeOf,productFor,unitFor,invoiceLines,billLines,normOsh,checkOsh,reconcile,normDate,OSH_FIELDS};
+const api={estFromXls,estJob,estCat,estLines,estAmt,parseSoText,estProduct,MONTHS,num,money,exact,isExact2,r2,title,clean,parseXlsRows,cat,chargeCat,place,modeOf,productFor,unitFor,invoiceLines,billLines,normOsh,checkOsh,reconcile,normDate,OSH_FIELDS};
 if(typeof module!=='undefined') module.exports=api; else root.GXL=api;
 })(this);
 
@@ -455,11 +507,12 @@ function setCust(c){
   S.cust=c; try{ localStorage.setItem('gx-cust',c); }catch(e){}
   const e=EST();
   $('cBal').setAttribute('aria-checked',String(!e)); $('cEst').setAttribute('aria-checked',String(e));
-  $('cardE').hidden=!e; $('cardB').hidden=e; $('leadE').hidden=!e; $('leadB').hidden=e;
-  $('sub').textContent='Logistics · '+(e?'Estithmar Holding (invoice from the sales order, bill from the purchase order)':'supporting documents for Baladna');
+  $('cardE').hidden=!e; $('cardB').hidden=false; $('xlsHelp').textContent=e?'your prices and the Estithmar PO (or type our rate in step 2)':'your selling price and the Baladna PO'; $('nE').textContent=e?'2':'1'; $('leadE').hidden=!e; $('leadB').hidden=e;
+  $('sub').textContent='Logistics · '+(e?'Estithmar Holding':'supporting documents for Baladna');
   $('podHelp').textContent=e?'the signed and stamped Gemini X delivery note · PDF, JPG or PNG':'optional · PDF, JPG or PNG';
   $('dlHelp').textContent=e?'supporting documents to send with the Estithmar invoice':'supporting documents for the BFI portal';
-  $('j1lead').textContent=e?'Built from the sales order line and the Oshaiger invoice. Click any value to copy it. Click a value twice to correct it.':'Built from your invoice Excel and the Oshaiger invoice. Click any value to copy it. Click a value twice to correct it.';
+  $('j1lead').textContent=e?'Built from our quoted rate and the Oshaiger invoice. Click any value to copy it. Click a value twice to correct it.':'Built from your invoice Excel and the Oshaiger invoice. Click any value to copy it. Click a value twice to correct it.';
+  $('cardB').after($('cardE')); let n=0; document.querySelectorAll('#vMerge > .card').forEach(c=>{ if(c.hidden) return; const sp=c.querySelector('header .n'); if(sp) sp.textContent=String(++n); });
   $('savedLead').textContent=(e?'Estithmar':'Baladna')+' files merged on this computer, newest first. They stay in this browser only. Switch the customer at the top to see the other customer\'s files.';
   draw(); if(!$('vJ1').hidden) renderJ1(); updateCount(); if(!$('vSaved').hidden) renderSaved();
 }
@@ -784,7 +837,7 @@ async function autoCheck(pdf,my){
 }
 
 const kept=()=>{ const k=[]; for(let i=0;i<S.packPages;i++) if(!S.removed.has(i)) k.push(i); return k; };
-const invNo=()=>{ const d=digits(EST()?$('eInv').value:$('fInv').value); return d? d.padStart(5,'0') : ''; };
+const invNo=()=>{ const d=EST()?(digits($('eInv').value)||digits($('fInv').value)):digits($('fInv').value); return d? d.padStart(5,'0') : ''; };
 const estJob=()=>{ const j=$('eJob').value.trim().toUpperCase().replace(/[^A-Z0-9\-]/g,''); return j; };
 function baseName(){ const no=invNo(); if(no) return 'INV-2026-'+no; return EST()&&estJob()?estJob():''; }
 function names(){ const base=baseName(); if(!base) return null; return {full:base+'_with_documents.pdf', sup:base+'_Supporting_documents.pdf'}; }
@@ -801,7 +854,7 @@ function draw(){
     k.filter(coverOf).forEach(x=>lines.push('     Page '+(x+1)+' kept, '+pageNote(x).charAt(0).toLowerCase()+pageNote(x).slice(1))); }
   S.pod.forEach(f=>lines.push((++no)+'. POD: '+f.name));
   if(lines.length && !nm) lines.push('',EST()?'Type the Estithmar job ref. (or the invoice number) to name the file.':'Type the invoice number to name the file.');
-  const ls=$('lSo'); if(ls){ ls.innerHTML=''; if(S.soFile) ls.append(itemRow(S.soFile.name,'',()=>{S.soFile=null;S.soNote='';draw();})); $('dSo').hidden=!!S.soFile; const en=$('eNote'); en.textContent=S.soNote||'One line, the same as the sales order line. Odoo fills the invoice from the sales order; these values are used to check it and to work out the bill.'; en.className='note'+(S.soNote&&/Could not|no text/.test(S.soNote)?' warn':''); }
+  const ls=$('lSo'); if(ls){ ls.innerHTML=''; if(S.soFile) ls.append(itemRow(S.soFile.name,'',()=>{S.soFile=null;S.soNote='';draw();})); $('dSo').hidden=!!S.soFile; const en=$('eNote'); en.textContent=S.soNote||'Our rate per unit, as quoted. The quantity is taken from the Oshaiger invoice (final chargeable weight, shipments or containers) unless you type one.'; en.className='note'+(S.soNote&&/Could not|no text/.test(S.soNote)?' warn':''); }
   $('order').textContent = lines.length ? lines.join('\n') : 'Add the files above.';
   const docs=(S.pack&&k.length)||S.pod.length;
   $('bSup').disabled=!(docs&&nm); $('bFull').disabled=!(docs&&S.inv&&nm);
@@ -941,8 +994,8 @@ function parseOsh(t){
   o.shipper=g(/Shipper[^A-Za-z]+(?:[1|il]\s+)?([A-Za-z].+?)\s*$/im);
   o.commodity=g(/Commodity[^A-Za-z]+(?:[1|il]\s+)?([A-Za-z].+?)\s*$/im);
   o.consignee=g(/Consignee[^A-Za-z]+(?:[1|il]\s+)?([A-Za-z].+?)\s*$/im);
-  { const jm=t.match(/\b(MAR|EAR|EWM|RAD|E[A-Z]{2}|[A-Z]{3})[-–]\s?(\d{5})\b/); o.job=jm?jm[1]+'-'+jm[2]:''; }
-  { const pm=t.match(/\b[LP]?PO[-–\s]?(46\d{8})\b/i); o.estPo=pm?'PO-'+pm[1]:''; }
+  { const jr=t.match(/Reference\s*#?\W{0,4}([A-Z]{3})\s?[-–]?\s?(\d{5})\b/i)||t.match(/\b(MAR|EAR|EWM|RAD|EAD|MSE|EMA)\s?[-–]?\s?(\d{5})\b/); o.job=jr?jr[1].toUpperCase()+'-'+jr[2]:''; }
+  { const pm=t.match(/\b[LP]?PO(?:\s*NO)?\s*[-–:.]?\s*(46\d{8})\b/i); o.estPo=pm?'PO-'+pm[1]:''; }
   { const aw=t.match(/\b(\d{3})[-\s]?(\d{4})\s?(\d{4})\b/); const bm=t.match(/\b(?:MBL|MAWB|HBL|HAWB|B\/L|BL|AWB)\b[^A-Za-z0-9\n]{0,6}(?:No\.?\s*)?([A-Z]{2,4}\d{6,}|\d{3}-?\d{8})/i);
     o.awb = bm?bm[1].toUpperCase():(aw&&/air/i.test(o.mot||'')?aw[1]+'-'+aw[2]+aw[3]:''); }
   o.pieces=g(/P[il1]e?ces\D{0,4}(\d[\d,]*)/i);
@@ -1121,63 +1174,61 @@ function renderJ1(){
 /* ---------- Estithmar J1: invoice from the sales order, bill from the purchase order ---------- */
 function renderJ1E(st,box){
   const sd=soData(), need=[];
-  if(!sd.lines[0].qty||!sd.lines[0].price) need.push('the sales order quantity and price');
+  const X=S.xdata&&S.xdata.lines&&S.xdata.lines.length?S.xdata:null;
+  if(!X&&!sd.lines[0].price) need.push('your invoice Excel (or our rate)');
   if(!S.pack) need.push('the Oshaiger package'); else if(!S.scanDone) need.push('the page check to finish');
   if(need.length){ st.hidden=false; st.textContent='Waiting for '+need.join(' and ')+'. Add them in Merge files.'; $('j1acts').hidden=true; return; }
-  const t=S.text[0]||'', o=parseOsh(t), allTxt=S.text.join('\n');
-  const mot=(o.mot||'').toLowerCase(), mode=/air/.test(mot)?'air':/sea|ocean/.test(mot)?'sea':(sd.lines[0].unit==='kg'||sd.lines[0].unit==='Shipment')?'air':sd.lines[0].unit==='Container'?'sea':'road';
+  const t=S.text[0]||'', o=parseOsh(t);
+  const mot=(o.mot||'').toLowerCase(), unit=sd.lines[0].unit;
+  const mode=/air/.test(mot)?'air':/sea|ocean/.test(mot)?'sea':/road|land|truck/.test(mot)?'road':(unit==='kg'||unit==='Shipment')?'air':unit==='Container'?'sea':'road';
+  const chg=String(o.chargeable||o.weight||'').replace(/,/g,'');
+  const oQty=unit==='kg'?GXL.num(chg):1;
+  const qty=sd.lines[0].qty||oQty||1;
   const job=sd.job||o.job||'', po=sd.po||o.estPo||'', ref=[job,po].filter(Boolean).join(' / ');
-  const prod=GXL.estProduct(mode,sd.lines[0].unit);
-  // invoice and bill are always in QAR; a USD order is converted at 3.65 and the USD is shown in the line
-  const soCur=sd.cur, r4=x=>Math.round(x*1e4)/1e4, pQ=soCur==='USD'?r4(sd.lines[0].price*3.65):sd.lines[0].price;
+  const prod=GXL.estProduct(mode,unit);
+  const oshC={charges:(o.charges||[]).map(c=>({description:c.name,detail:c.sub||'',qty:c.qty,rate:c.rate,currency:c.usd?'USD':'QAR',ex_rate:c.ex||(c.usd?3.65:0),amount:c.amount}))};
+  const E=X?(()=>{ const r=GXL.estFromXls(X.lines,oshC,mode); const f=r.inv.find(l=>l.kind==='freight'); const fb=r.bill.find(l=>l.kind==='freight'); r.freightSale=f?f.amount:0; r.freightCost=fb?fb.amount:0; return r; })():GXL.estJob({cur:sd.cur,price:sd.lines[0].price,qty,unit,prod},oshC);
   const cityOf=x=>(cityCountry(x)||'').split(',')[0].trim();
   const route=(cityOf(o.origin)&&cityOf(o.dest)?cityOf(o.origin)+' to '+cityOf(o.dest)+', ':'')+(mode==='air'?'air freight':mode==='sea'?'sea freight'+(o.type?' ('+o.type+')':''):'full truck load');
-  const usdPart=u=>GXL.isExact2(u)?' · USD '+GXL.exact(u).replace(/\.00$/,'')+' × 3.65':'';
-  const usdTxt=route+usdPart(soCur==='USD'?sd.lines[0].price:sd.lines[0].price/3.65);
-  const so={cur:'QAR',lines:[{prod,qty:sd.lines[0].qty,unit:sd.lines[0].unit,price:pQ,desc:usdTxt}]};
-  const oshC={charges:(o.charges||[]).map(c=>({description:c.name,detail:c.sub||'',qty:c.qty,rate:c.rate,currency:c.usd?'USD':'QAR',ex_rate:c.ex||(c.usd?3.65:0),amount:c.amount}))};
-  const E=GXL.estLines(so,oshC), cur=E.cur, q=x=>money(x)+' '+cur;
-  const origin=cityCountry(o.origin), dest=cityCountry(o.dest);
-  const chg=String(o.chargeable||o.weight||'').replace(/,/g,'');
+  const usdP=u=>u?' · USD '+GXL.exact(u).replace(/\.00$/,'')+' × 3.65':'';
+  const no=invNo(), gem='Gemini INV '+(no||'000??');
+  const label2=[o.sol,job,gem].filter(Boolean).join(' · ');
   const warn=[];
   if(S.scanError) warn.push('the pages could not be read ('+S.scanError+'), so the Oshaiger values are missing');
   if(!o.billRef||o.billRefUnsure) warn.push('Oshaiger invoice number (Bill Reference)');
   if(!job) warn.push('Estithmar job ref. (type it in Merge files)');
-  if(o.job&&sd.job&&o.job!==sd.job) warn.push('the Oshaiger invoice is for '+o.job+', but the sales order is for '+sd.job+'. Check you have the right files');
-  if(sd.lines[0].unit==='kg'&&chg&&Math.abs(GXL.num(chg)-sd.lines[0].qty)>0.001) warn.push('Oshaiger chargeable weight is '+chg+' kg, but the sales order says '+sd.lines[0].qty+' kg. Change the quantity on the invoice and the bill to the final chargeable weight if Estithmar agreed');
-  if(o.total){ const sumQ=(o.charges||[]).reduce((a,b)=>a+b.amount,0); if(Math.abs(sumQ-o.total)>0.005) warn.push('Oshaiger charges add up to '+money(sumQ)+' QAR, not the total '+money(o.total)+' QAR'); }
+  if(o.job&&sd.job&&o.job!==sd.job) warn.push('the Oshaiger invoice is for '+o.job+', but you typed '+sd.job+'. Check you have the right files');
+  if(X){ const f=X.lines.find(l=>GXL.estCat(l.desc)==='freight'); if(f&&mode==='air'&&oQty&&f.qty>1&&Math.abs(f.qty-oQty)>0.001) warn.push('your Excel has '+f.qty+' kg but Oshaiger charged '+oQty+' kg'); }
+  if(!X&&unit==='kg'&&sd.lines[0].qty&&oQty&&Math.abs(sd.lines[0].qty-oQty)>0.001) warn.push('you typed '+sd.lines[0].qty+' kg but Oshaiger charged '+oQty+' kg. Leave Quantity empty to use the Oshaiger weight');
+  if(o.total){ const sq=(o.charges||[]).reduce((a,b)=>a+b.amount,0); if(Math.abs(sq-o.total)>0.005) warn.push('Oshaiger charges add up to '+money(sq)+' QAR, not the total '+money(o.total)+' QAR'); }
+  if(!no) warn.push('Gemini invoice number (for the bill label and file name)');
   E.warn.forEach(w=>warn.push(w));
-  if(E.cost>E.sale) warn.push('the cost is higher than the sale: this job loses money');
+  if(E.freightCost>E.freightSale) warn.push('the freight cost is higher than our freight price: this job loses money');
   st.hidden=false; st.textContent=(warn.length?'Ready, but check: '+warn.join('; ')+'.':'Ready.')+' The Oshaiger invoice was read from a scan, so look over every value before you enter it.';
   $('j1acts').hidden=false;
   const T=[]; const add=(ttl,head,rows,foot,flags)=>{ const el=table(ttl,head,rows,foot); if(flags) [...el.querySelectorAll('tr')].slice(1).forEach((tr,i)=>{ if(flags[i]) tr.classList.add('flag'); }); box.append(el); T.push('**'+ttl+'**\n'+[head,...rows,...(foot?[foot]:[])].map(r=>r.join(' | ')).join('\n')); };
   const note=txt=>{ box.append(Object.assign(document.createElement('p'),{className:'help',textContent:txt})); T.push(txt); };
   const date=o.date||'';
-  add('1. Find the job in Odoo',['Field','Enter'],[
-    ['Sales order',sd.so||'the GXQ order for '+(job||'this job')],['Purchase order','the PO with Source '+(sd.so||'GXQ/…')+(ref?' (Vendor Reference '+ref+')':'')],['Customer','Estithmar Holding']]);
-  note('Invoice: open the sales order, press Create Invoice, Regular invoice, Create Draft. Then fill in sections 2 to 4.');
-  add('2. Invoice: Header and Other Info',['Field','Enter'],[
-    ['Customer','Estithmar Holding'],['Invoice Date',date||'the Oshaiger invoice date'],['Payment Terms','Net 90 (comes from the sales order)'],['Currency','QAR'+(soCur==='USD'?' (change it from USD on the draft)':'')],['Customer Reference',ref],['Incoterm',o.inco||'']]);
-  add('3. Invoice: Shipment Details',['Field','Enter'],[
+  add('1. Invoice: Header and Other Info',['Field','Enter'],[
+    ['Customer','Estithmar Holding'],['Invoice Date',X&&X.date?X.date:date],['Payment Terms','Net 90'],['Currency','QAR'],['Customer Reference',ref],['Incoterm',o.inco||'']]);
+  add('2. Invoice: Shipment Details',['Field','Enter'],[
     ['Mode',mode==='air'?'Air':mode==='sea'?'Sea':'Road'],['Shipment Type',o.type||''],['Service',o.service?o.service.charAt(0).toUpperCase()+o.service.slice(1).toLowerCase():''],
-    ['Origin',origin],['Destination',dest],['Shipper',title(o.shipper)],['Consignee',o.consignee?title(o.consignee):'Estithmar Holding (or the site named on the PO)'],
-    ['Commodity',o.commodity],['Pieces',o.pieces],['Gross Weight',(o.weight||'').replace(/,/g,'')],['Chargeable Weight',chg],['Volume',o.volume?o.volume+' package(s)':''],
+    ['Origin',cityCountry(o.origin)],['Destination',cityCountry(o.dest)],['Shipper',title(o.shipper)],['Consignee',o.consignee?title(o.consignee):''],
+    ['Commodity',o.commodity],['Pieces',o.pieces],['Gross / Chargeable Weight',[(o.weight||'').replace(/,/g,''),chg].filter(Boolean).join(' / ')],['Volume',o.volume?o.volume+' package(s)':''],
     ['Your Reference',job],['AWB / BL',o.awb||'from the AWB or BL page'],['POD Date',S.pod.length?'from the delivery note':'leave empty (no delivery note yet)']]);
-  const invRows=E.soLines.map((l,i)=>[i+1,prod,l.qty,l.unit,GXL.exact(l.price),money((l.qty||1)*l.price),'Description: '+l.desc]);
-  E.extra.forEach(x=>invRows.push([invRows.length+1,x.prod,1,'Units',money(x.amount),money(x.amount),'only if the quote says "at actual": '+x.desc]));
-  add('4. Invoice: Lines in QAR',['#','Product','Qty','Unit','Price','Amount','Note'],invRows,['','Total','','','',q(E.sale+E.extra.reduce((a,b)=>a+b.amount,0)),E.extra.length?'with the extra lines':''],invRows.map((r,i)=>i>=E.soLines.length));
-  note('Bill: open the purchase order, press Create Bill. Then fill in sections 5 and 6.');
-  add('5. Bill (Oshaiger): Header',['Field','Enter'],[
-    ['Vendor','Standard Oshaiger Logistic'],['Bill Reference',o.billRef],['Bill Date',date||'the Oshaiger invoice date'],['Accounting Date',date||''],['Currency','QAR'+(soCur==='USD'?' (change it from USD on the draft)':'')],['Reference',ref]]);
-  add('6. Bill: Lines in QAR (Oshaiger amounts)',['#','Product','Label','Qty','Unit','Price','Amount','From Oshaiger line'],
-    E.bill.map((l,i)=>[i+1,l.prod,(()=>{ if(l.extra) return l.desc; const m=(l.from||'').match(/\(([\d.]+) × USD ([\d.]+)/); return route+(m?' · USD '+GXL.exact(+m[2]).replace(/\.00$/,'')+' × 3.65':''); })(),l.qty,l.unit,GXL.exact(l.price),money(l.amount),l.from||'none']),['','','','','','Total',q(E.cost),'Oshaiger total '+money(o.total||0)+' QAR'],E.bill.map(l=>!!l.extra));
-  if(E.bill.some(l=>l.extra)) note('Yellow lines are not on the purchase order: add them to the bill with Add a line.');
-  add('7. Supporting Documents',['Field','Enter'],[
+  const invRows=E.inv.map((l,i)=>[i+1,l.prod,l.qty,l.unit,GXL.exact(l.price),money(l.amount),l.kind==='freight'?route+usdP(l.usd):l.desc]);
+  add('3. Invoice: Lines',['#','Product','Qty','Unit','Price','Amount','Description'],invRows,['','Total','','','',money(E.sale),''],E.inv.map(l=>!!l.extra));
+  note('Terms box: PO No. '+(po.replace(/^PO-/,'')||'…'));
+  add('4. Bill (Oshaiger): Header',['Field','Enter'],[
+    ['Vendor','Standard Oshaiger Logistic'],['Bill Reference',o.billRef],['Bill Date',date],['Accounting Date',date],['Payment Terms','Net 30'],['Currency','QAR'],['Reference',job]]);
+  add('5. Bill: Lines (same as the invoice lines, Oshaiger amounts)',['#','Product','Label (line 1)','Label (line 2, Shift+Enter)','Qty','Unit','Price','Amount','From Oshaiger line'],
+    E.bill.map((l,i)=>[i+1,l.prod,(l.kind==='freight'?route+(l.qtyNote?' · '+l.qtyNote:'')+usdP(l.usd):l.desc),i===0?label2:'',l.qty,l.unit,GXL.exact(l.price),money(l.amount),l.from||'none']),['','','','','','','Total',money(E.cost),'Oshaiger total '+money(o.total||0)],E.bill.map(l=>!!l.extra));
+  add('6. Supporting Documents',['Field','Enter'],[
     ['File',(names()||{sup:'type the job ref. in Merge files'}).sup],
-    ['Package pages kept',kept().length?kept().map(i=>i+1).join(', ')+' ('+kept().length+' pages)':'none'],['Pages taken out',[...S.removed].sort((a,b)=>a-b).map(i=>(i+1)+' ('+pageNote(i)+')').join('; ')||'none'],['Pages kept with text covered',kept().filter(coverOf).map(i=>(i+1)+' ('+coverOf(i).words.join(', ')+')').join('; ')||'none'],['Delivery note',S.pod.length?S.pod.map(f=>f.name).join(', '):'not added yet (needed: Estithmar is invoiced after delivery)']]);
-  const saleAll=E.sale+E.extra.reduce((a,b)=>a+b.amount,0), fx=cur==='USD'?3.65:1;
-  add('8. Profit',['','Sale','Cost','Profit'],[[cur,money(E.sale),money(E.cost),money(E.sale-E.cost)],...(fx!==1?(()=>{ const cq=(o.total&&Math.abs(o.total/3.65-E.cost)<0.02)?o.total:E.cost*fx; return [['QAR (sale × 3.65, cost as on the Oshaiger invoice)',money(E.sale*fx),money(cq),money(E.sale*fx-cq)]]; })():[]),...(E.extra.length?[['If the extra lines are charged at actual',money(saleAll),money(E.cost),money(saleAll-E.cost)]]:[])]);
-  J1TEXT='# J1 Estithmar: '+(job||'job')+(sd.so?' ('+sd.so+')':'')+'\n\n'+T.join('\n\n');
+    ['Package pages kept',kept().length?kept().map(i=>i+1).join(', ')+' ('+kept().length+' pages)':'none'],['Pages taken out',[...S.removed].sort((a,b)=>a-b).map(i=>(i+1)+' ('+pageNote(i)+')').join('; ')||'none'],['Pages kept with text covered',kept().filter(coverOf).map(i=>(i+1)+' ('+coverOf(i).words.join(', ')+')').join('; ')||'none'],['Delivery note',S.pod.length?S.pod.map(f=>f.name).join(', '):'not added yet (Estithmar is invoiced after delivery)']]);
+  const exS=E.sale-E.freightSale;
+  add('7. Profit (QAR)',['','Sale','Cost','Profit'],[['Freight',money(E.freightSale),money(E.freightCost),money(E.freightSale-E.freightCost)],...(exS?[['Charges at actual',money(exS),money(E.cost-E.freightCost),money(exS-(E.cost-E.freightCost))]]:[]),['Total',money(E.sale),money(E.cost),money(E.sale-E.cost)]]);
+  J1TEXT='# J1 Estithmar: '+(job||'job')+(no?' (INV '+parseInt(no,10)+')':'')+'\n\n'+T.join('\n\n');
 }
 $('bCopyJ1').onclick=async()=>{ try{ await navigator.clipboard.writeText(J1TEXT); say('J1 copied.','ok','status'); $('bCopyJ1').textContent='Copied'; setTimeout(()=>$('bCopyJ1').textContent='Copy whole J1 as text',1200);}catch(e){} };
 
