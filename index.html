@@ -189,8 +189,8 @@ select{font:inherit;font-size:16px;padding:9px 11px;border:1px solid var(--line)
 </div>
 
 <div class="view" id="vSaved" hidden>
-  <div><h1>Saved files</h1><p class="lead">Files merged on this computer, newest invoice first. They stay in this browser only.</p></div>
-  <div class="tools"><input type="text" id="q" placeholder="Search invoice number" aria-label="Search invoice number"></div>
+  <div><h1>Saved files</h1><p class="lead" id="savedLead">Files merged on this computer, newest invoice first. They stay in this browser only.</p></div>
+  <div class="tools"><input type="text" id="q" placeholder="Search invoice no. or job ref." aria-label="Search invoice number or job ref."></div>
   <div class="card"><div class="tbl"><table>
     <thead><tr><th>Invoice</th><th>File</th><th>Pages</th><th>Saved</th><th></th></tr></thead>
     <tbody id="rows"><tr><td colspan="5" class="empty">No saved files yet. Merge a job and it shows here.</td></tr></tbody>
@@ -460,7 +460,8 @@ function setCust(c){
   $('podHelp').textContent=e?'the signed and stamped Gemini X delivery note · PDF, JPG or PNG':'optional · PDF, JPG or PNG';
   $('dlHelp').textContent=e?'supporting documents to send with the Estithmar invoice':'supporting documents for the BFI portal';
   $('j1lead').textContent=e?'Built from the sales order line and the Oshaiger invoice. Click any value to copy it. Click a value twice to correct it.':'Built from your invoice Excel and the Oshaiger invoice. Click any value to copy it. Click a value twice to correct it.';
-  draw(); if(!$('vJ1').hidden) renderJ1();
+  $('savedLead').textContent=(e?'Estithmar':'Baladna')+' files merged on this computer, newest first. They stay in this browser only. Switch the customer at the top to see the other customer\'s files.';
+  draw(); if(!$('vJ1').hidden) renderJ1(); updateCount(); if(!$('vSaved').hidden) renderSaved();
 }
 $('cBal').onclick=()=>setCust('baladna'); $('cEst').onclick=()=>setCust('estithmar');
 /* Estithmar sales order line */
@@ -838,7 +839,7 @@ async function merge(withInv){
     for(const f of S.pod) isPdf(f)? await addPdf(out,f) : await addImg(out,f);
     const blob=new Blob([await out.save()],{type:'application/pdf'}), pages=out.getPageCount();
     saveBlob(blob,fn);
-    let kept_=false; try{ const b=baseName(); await dbPut({key:b+'-'+kind,invoice:invNo()||b,kind,name:fn,pages,savedAt:new Date().toISOString(),blob}); kept_=true; }catch(e){}
+    let kept_=false; try{ const b=baseName(); await dbPut({key:(EST()?'est:':'')+b+'-'+kind,cust:S.cust,invoice:invNo()||b,kind,name:fn,pages,savedAt:new Date().toISOString(),blob}); kept_=true; }catch(e){}
     say('Downloaded '+fn+' ('+pages+' pages)'+(kept_?'. Also kept in Saved files.':'.'),'ok');
   }catch(e){ say('Could not merge: '+((e&&e.message)||e),'err'); }
 }
@@ -850,15 +851,16 @@ function idb(){ return new Promise((res,rej)=>{ const r=indexedDB.open('gx-job-p
 async function dbPut(v){ const d=await idb(); return new Promise((res,rej)=>{ const t=d.transaction('files','readwrite'); t.objectStore('files').put(v); t.oncomplete=()=>{res();updateCount();}; t.onerror=()=>rej(t.error); }); }
 async function dbAll(){ const d=await idb(); return new Promise((res,rej)=>{ const r=d.transaction('files').objectStore('files').getAll(); r.onsuccess=()=>res(r.result||[]); r.onerror=()=>rej(r.error); }); }
 async function dbDel(k){ const d=await idb(); return new Promise((res,rej)=>{ const t=d.transaction('files','readwrite'); t.objectStore('files').delete(k); t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); }); }
-async function updateCount(){ try{ $('count').textContent=(await dbAll()).length; }catch(e){} }
+const mine=all=>all.filter(x=>(x.cust||'baladna')===S.cust);
+async function updateCount(){ try{ $('count').textContent=mine(await dbAll()).length; }catch(e){} }
 const fmtDate=iso=>new Date(iso).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
 async function renderSaved(){
   let all=[]; try{ all=await dbAll(); }catch(e){ $('rows').innerHTML='<tr><td colspan="5" class="empty">Saved files are not available in this browser.</td></tr>'; return; }
-  $('count').textContent=all.length;
-  const q=digits($('q').value);
-  const list=all.filter(x=>!q||x.invoice.includes(q)||String(parseInt(x.invoice,10)).includes(q)).sort((a,b)=>b.invoice.localeCompare(a.invoice)||a.kind.localeCompare(b.kind));
+  all=mine(all); $('count').textContent=all.length;
+  const qs=$('q').value.trim().toUpperCase(), q=digits(qs);
+  const list=all.filter(x=>!qs||String(x.invoice).toUpperCase().includes(qs)||(q&&(x.invoice.includes(q)||String(parseInt(x.invoice,10)).includes(q)))).sort((a,b)=>b.invoice.localeCompare(a.invoice)||a.kind.localeCompare(b.kind));
   const tb=$('rows'); tb.innerHTML='';
-  if(!list.length){ tb.innerHTML='<tr><td colspan="5" class="empty">'+(all.length?'No file matches that invoice number.':'No saved files yet. Merge a job and it shows here.')+'</td></tr>'; return; }
+  if(!list.length){ tb.innerHTML='<tr><td colspan="5" class="empty">'+(all.length?'No file matches that invoice number.':'No saved '+(EST()?'Estithmar':'Baladna')+' files yet. Merge a job and it shows here.')+'</td></tr>'; return; }
   list.forEach(x=>{
     const tr=document.createElement('tr');
     const td=(t,c)=>{ const d=document.createElement('td'); if(c) d.className=c; d.textContent=t; return d; };
@@ -867,7 +869,7 @@ async function renderSaved(){
     const del=document.createElement('button'); del.className='mini del'; del.type='button'; del.textContent='Delete';
     del.onclick=()=>{ a.innerHTML=''; const c=document.createElement('span'); c.className='confirm'; c.textContent='Delete this file?'; const y=document.createElement('button'); y.className='mini del'; y.textContent='Delete'; y.onclick=async()=>{ await dbDel(x.key); renderSaved(); }; const n=document.createElement('button'); n.className='mini'; n.textContent='Keep'; n.onclick=renderSaved; c.append(y,n); a.append(c); };
     a.append(dl,del); act.append(a);
-    tr.append(td('INV '+parseInt(x.invoice,10),'inv'), td(x.kind==='full'?'Invoice + documents':'Supporting documents'), td(String(x.pages)), td(fmtDate(x.savedAt)), act);
+    tr.append(td(/^\d+$/.test(x.invoice)?'INV '+parseInt(x.invoice,10):x.invoice,'inv'), td(x.kind==='full'?'Invoice + documents':'Supporting documents'), td(String(x.pages)), td(fmtDate(x.savedAt)), act);
     tb.append(tr);
   });
 }
